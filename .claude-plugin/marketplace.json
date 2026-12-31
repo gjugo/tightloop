@@ -1,0 +1,12 @@
+{
+  "name": "tightloop",
+  "description": "The tightloop development skills.",
+  "owner": { "name": "Gordan Jugo", "url": "https://github.com/gjugo" },
+  "plugins": [
+    {
+      "name": "tightloop",
+      "source": "./",
+      "description": "Plan a feature, build it in isolation, test it, open pull requests."
+    }
+  ]
+}
