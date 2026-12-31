@@ -29,7 +29,7 @@ BRANCH="$PREFIX-$PHASE"
 for r in $(repos); do
   [ -z "$(git -C "$(dir_of "$r")" status --porcelain)" ] || bad "$r: uncommitted changes"
 done
-criteria() { awk '/^#{1,3} /{ on = /^### Acceptance criteria/; next } on && NF { sub(/[ \t]+$/, ""); print }'; }
+criteria() { awk '/^##?#? /{ on = /^### Acceptance criteria/; next } on && NF { sub(/[ \t]+$/, ""); print }'; }
 approved="$(git -C "$HOME_DIR" show "refs/tightloop/$SLUG:$WORK/plan.md" 2>/dev/null | criteria)"
 [ -n "$approved" ] || bad "no approved acceptance criteria found (refs/tightloop/$SLUG)"
 [ "$approved" = "$(criteria <"$PLAN")" ] || bad "the acceptance criteria differ from the approved plan; only the user may change them"

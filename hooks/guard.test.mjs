@@ -34,6 +34,7 @@ test('pushes: only the feature\'s own branches, by name, never by force', (t) =>
     "bash <<'EOF'\ngit status\nEOF",
     "git commit -m \"$(cat <<'EOF'\n1) it's \"done\"\ngit push origin main\nEOF\n)\"",
     "git commit -F - <<'EOF'\nDon't run `git push origin main`\nEOF",
+    "git commit -m $'it\\'s; git push origin main'", '2>/dev/null git push origin feat/saved-filters-1', 'git push origin feat/saved-filters-1 >&2', 'echo "a > b" > git',
   ]) assert.equal(bash(c), '', c);
   for (const c of [
     'git push', 'git push origin', 'git push origin main', 'git push origin HEAD', 'git push origin HEAD:main',
@@ -48,21 +49,56 @@ test('pushes: only the feature\'s own branches, by name, never by force', (t) =>
     'timeout 60 git push origin main', 'timeout -k 5 60 git push origin main', 'env -u X git push origin main', 'stdbuf -oL git push origin main', 'sudo -u me git push origin main',
     'echo main | xargs -n 1 git push origin', 'bash <<EOF\ngit push origin main\nEOF', "sh -s <<'EOF'\ngit push origin main\nEOF", 'cat <<EOF | bash\ngit push origin main\nEOF',
     'echo "use <<EOF"\ngit push origin main\necho EOF', "cat <<'EOF'\nsay EOF\nEOF\ngit push origin main", '(cd solo; (git push origin main))', 'echo $(echo ")"; git push origin main)', "cat <<-'EOF'\n\tx\n\tEOF\ngit push origin main",
+    "cat <<'E O'\nx\nE O\ngit push origin main", "cat <<E'O'F\nx\nEOF\ngit push origin main", 'echo $((1<<2))\ngit push origin main', 'git --config-env=alias.p=P p origin main', 'GIT_CONFIG_COUNT=1 git p',
     'env A=git git push origin main', 'time bash -c true git push origin main', 'git -c alias.p=push p origin main',
     'cat <<EOF\n$(git push origin main)\nEOF', 'bash <<< "git push origin main"', "cat <<'A'\nx\nA\ngit push origin main",
+    "git commit -m $'it\\'s done' && git push origin main", '>out.txt git push origin main', '2>&1 git push origin main', '2> out.txt git push origin main', 'git push origin main&>out.txt',
   ]) assert.match(bash(c), /^tightloop: /, c);
+});
+
+test('text given to a shell is read, however the shell is called', (t) => {
+  const { bash } = setup(t);
+  for (const c of ['bash -ceu "git push origin main"', 'bash -c -e "git push origin main"', 'dash -c "git push origin main"', 'ksh -c "git push origin main"']) assert.match(bash(c), /only its own branches/, c);
+  assert.equal(bash('bash -ceu "git status"'), '');
+});
+
+test('a heredoc that ends together with its $( ) hides nothing after it', (t) => {
+  const { bash } = setup(t);
+  const c = "git commit -m \"$(cat <<'EOF'\nit's done\nEOF)\"\n";
+  assert.match(bash(`${c}git push origin main`), /only its own branches/);
+  assert.equal(bash(`${c}git status`), '');
+});
+
+test('no gh aliases, as no git aliases', (t) => {
+  const { bash } = setup(t);
+  for (const c of ["gh alias set m 'pr merge' && gh m 1", 'gh alias set --shell m "gh pr merge"', 'gh alias import x.yml']) assert.match(bash(c), /no gh aliases/, c);
+  assert.equal(bash('gh alias list'), '');
+});
+
+test('hooks.json also works where only its command is read, as in Codex, and does nothing there', (t) => {
+  const { folder, env } = setup(t);
+  const [hook] = JSON.parse(read(ROOT, 'hooks/hooks.json')).hooks.PreToolUse[0].hooks;
+  const run = (more) => {
+    const e = { ...env, CLAUDE_PLUGIN_ROOT: ROOT, ...more };
+    if (!more.CLAUDE_PROJECT_DIR) delete e.CLAUDE_PROJECT_DIR;
+    return spawnSync('/bin/sh', ['-c', hook.command], { cwd: folder, encoding: 'utf8', input: JSON.stringify({ cwd: folder, tool_name: 'Bash', tool_input: { command: 'git push origin main; $(touch ran)' } }), env: e });
+  };
+  const codex = run({});
+  assert.deepEqual([codex.status, codex.stdout, codex.stderr], [0, '', '']);
+  assert.ok(!fs.existsSync(path.join(folder, 'ran')));
+  assert.match(run({ CLAUDE_PROJECT_DIR: folder }).stdout, /only its own branches/);
 });
 
 test('merging is the user\'s', (t) => {
   const { bash } = setup(t);
   for (const c of ['gh pr merge 1', 'gh pr merge --auto --squash', 'gh -R a/b pr merge 1', 'cd solo && gh pr merge', 'gh api -X PUT repos/a/b/pulls/1/merge', 'gh api repos/a/b/merges -f base=main', "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'",
     'gh api -XPATCH repos/a/b/git/refs/heads/main -f sha=1', 'gh api --method=DELETE repos/a/b/git/refs/heads/x', 'gh api repos/a/b/pulls -f head=x -f base=main', 'gh api repos/a/b/issues/1 --input x.json', 'gh api graphql --input q.json',
-    'gh api graphql -F query=@q.graphql', 'gh api graphql -f query="$Q"',
+    'gh api graphql -F query=@q.graphql', 'gh api graphql -f query="$Q"', 'gh api graphql -f query="query { x } $Q"',
     // words that look harmless, in the wrong place
     'gh api -X PUT repos/a/b/pulls/1/merge -f x=/comments', 'gh api -X PUT repos/a/b/pulls/1/merge -H /pulls/1/comments', 'gh api -iX PUT repos/a/b/pulls/1/merge', 'gh api -X GET -X PUT repos/a/b/pulls/1/merge',
     'gh api -X DELETE repos/a/b/issues/comments/1', 'gh -R a/b api -X PUT repos/a/b/pulls/1/merge', 'gh pr -R a/b merge 1',
     "gh api graphql -f query='mutation { resolveReviewThread(input: {}) { x } a: mergePullRequest(input: {}) { x } }'", "gh api graphql -f query='mutation { updateRef(input: {}) { x } }'"]) assert.match(bash(c), /only the user merges/, c);
-  for (const c of ['gh pr view 1 --json mergeable', 'gh pr list --state merged', 'gh api repos/a/b/pulls/1', 'gh run list', 'gh api -X GET search/issues -f q=x', 'gh api repos/a/b/pulls/1/comments/5/replies -f body=Done',
+  for (const c of ["gh api graphql -F owner=a -f query='query($owner: String!) { repository(owner: $owner, name: \"b\") { id } }'", 'gh pr view 1 --json mergeable', 'gh pr list --state merged', 'gh api repos/a/b/pulls/1', 'gh run list', 'gh api -X GET search/issues -f q=x', 'gh api repos/a/b/pulls/1/comments/5/replies -f body=Done',
     "gh api graphql -f query='query { repository(owner: \"a\", name: \"b\") { pullRequest(number: 1) { mergeable mergedAt headRefName } } }'", 'gh api repos/{owner}/{repo}/issues/1/comments -f body=Done', "gh api repos/a/b/pulls --jq '.[].number' > out.json", 'gh api --paginate repos/a/b/pulls/1/comments']) assert.equal(bash(c), '', c);
 });
 
@@ -84,6 +120,7 @@ test('a pull request goes through once the check passes', (t) => {
   git(at, 'add', '-A');
   git(at, 'commit', '-qm', 'done');
   assert.equal(bash('gh pr create --head feat/saved-filters-1 --title x'), '');
+  assert.equal(bash("gh pr create --title '<Dialog> is back' --body '> quoted' --head feat/saved-filters-1 2>&1"), '');
   assert.match(bash('gh pr create --head=feat/saved-filters-2 --title x'), /check.sh says/);
 });
 

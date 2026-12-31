@@ -5,7 +5,7 @@ import { CHECK, ID, PLAN, STACK, WORKTREE, has, plan, read, world, write } from 
 
 const CONFIG = JSON.stringify({ repos: [{ name: 'api', path: '.', base: 'main' }, { name: 'ui', path: '../ui', base: 'main' }] });
 const entry = (title) => `## 2026-12-31: ${title}\n\nText of ${title}.\n\n`;
-const ADR = (title, phase) => `# ${title}\n\n- Date: 2026-12-31\n- Status: accepted\n- Phase: ${phase}\n\n## Context\n\nWhy.\n`;
+const ADR = (title, phase) => `# ${title}\n\n- Date: 2026-12-31\n- Status: accepted\n- Phase: ${phase}\n\n## Context\n\nWhy.\n\n    # a comment in code\n\n\`\`\`sh\n# another\n\`\`\`\n`;
 
 /** A feature with both phases built: phase 1 in api, phase 2 in api and ui, each with an ADR and a changelog entry. */
 function built(t) {
@@ -53,9 +53,9 @@ function built(t) {
   commit('ui', 'docs: phase 2');
   ok(stack('push'));
   w.setPrs([
-    { repo: 'api', number: 1, headRefName: 'feat/saved-filters-1', baseRefName: 'main', state: 'OPEN' },
-    { repo: 'api', number: 2, headRefName: 'feat/saved-filters-2', baseRefName: 'feat/saved-filters-1', state: 'OPEN' },
-    { repo: 'ui', number: 1, headRefName: 'feat/saved-filters-2', baseRefName: 'main', state: 'OPEN' },
+    { repo: 'api', number: 1, headRefName: 'feat/saved-filters-1', baseRefName: 'main', state: 'OPEN', createdAt: '2027-01-01T09:00:00Z' },
+    { repo: 'api', number: 2, headRefName: 'feat/saved-filters-2', baseRefName: 'feat/saved-filters-1', state: 'OPEN', createdAt: '2027-01-01T09:00:00Z' },
+    { repo: 'ui', number: 1, headRefName: 'feat/saved-filters-2', baseRefName: 'main', state: 'OPEN', createdAt: '2027-01-01T09:00:00Z' },
   ]);
 
   /** What GitHub does when the user merges phase 1 of api: squash or merge commit, on a fresh clone. */
@@ -88,9 +88,24 @@ test('each phase stands on the one before; both pass the check', (t) => {
   assert.deepEqual(w.subjects('api', `${B1}..${B2}`), ['feat: share', 'docs: phase 2']);
   assert.ok(has(w.at.api, 'docs/adr/0002-save-it.md') && has(w.at.api, 'docs/adr/0003-share-it.md'));
   assert.match(read(w.at.api, 'docs/adr/0002-save-it.md'), /^# 0002: Filters are saved\n\n- Date: .*\n- Status: accepted\n\n/);
+  assert.match(read(w.at.api, 'docs/adr/0002-save-it.md'), /^# another$/m); // only the title gets the number
   assert.match(read(w.at.api, w.planFile), /ADRs: 0002-save-it \(new\), 0003-share-it \(new\)/);
   assert.match(w.stack('status').out, /api: feat\/saved-filters-2, base feat\/saved-filters-1, PR #2 open/);
   w.ok(w.check('2'));
+});
+
+test('news on the base branch does not stop a push, a merged phase below does', (t) => {
+  const w = built(t);
+  w.other({ 'src/b.txt': () => 'b\n' });
+  w.git(w.at.api, 'fetch', '-q');
+  w.edit('api', 'src/share.txt', () => 'share more\n');
+  w.commit('api', 'fix: share more');
+  assert.match(w.ok(w.stack('push')).out, /api: pushed feat\/saved-filters-2/);
+  w.land('squash');
+  w.git(w.at.api, 'fetch', '-q');
+  const r = w.stack('push');
+  assert.equal(r.code, 1);
+  assert.match(r.all, /feat\/saved-filters-2 is not on top of origin\/main; run restack first/);
 });
 
 for (const how of ['squash', 'merge commit']) {
@@ -99,6 +114,7 @@ for (const how of ['squash', 'merge commit']) {
     w.land(how === 'squash' ? 'squash' : 'merge');
     const r = w.ok(w.stack('restack'));
     assert.match(r.out, /feat\/saved-filters-1 is merged/);
+    assert.doesNotMatch(r.err, /merged without/);
     assert.deepEqual(w.subjects('api', `origin/main..${B2}`), ['feat: share', 'docs: phase 2']);
     assert.equal(w.git(w.at.api, 'diff', '--name-only', 'origin/main', B2, '--', 'src'), 'src/share.txt');
     w.ok(w.stack('push'));
@@ -144,11 +160,41 @@ test('ADR numbers taken by the base branch: both phases renumber, with their lin
   assert.match(w.stack('restack').out, /feat\/saved-filters-2 is up to date/);
 });
 
+test('a record that this feature supersedes points at the new number', (t) => {
+  const w = built(t);
+  w.ok(w.stack('start', '1'));
+  w.edit('api', 'docs/adr/0001-first.md', () => '# 0001: First\n\n- Status: superseded by 0002\n');
+  w.commit('api', 'docs: supersede');
+  w.other({ 'docs/adr/0002-other.md': () => '# 0002: Other\n' });
+  w.ok(w.stack('restack'));
+  for (const b of [B1, B2]) assert.match(w.git(w.at.api, 'show', `${b}:docs/adr/0001-first.md`), /^- Status: superseded by 0003$/m, b);
+});
+
+test('a slug that ends like another one gets its own number in the plan', (t) => {
+  const w = world(t);
+  const solo = w.repo('solo');
+  const work = path.join(solo, 'docs/work', ID);
+  write(path.join(work, 'plan.md'), PLAN.replace(/repo: (api|ui)/g, 'repo: solo').replace(/ADRs: .*/, 'ADRs: auto-save-it (new), save-it (new)'));
+  for (const s of ['auto-save-it', 'save-it']) write(path.join(work, `adr/${s}.md`), ADR(s, 1));
+  const folder = w.run(solo, 'bash', WORKTREE, 'create', ID).out;
+  assert.equal(w.run(folder, 'bash', STACK, 'adr', '1').code, 0);
+  assert.match(read(folder, 'solo/docs/work', ID, 'plan.md'), /^ADRs: 0001-auto-save-it \(new\), 0002-save-it \(new\)$/m);
+});
+
 test('changelog entries are both kept, each whole, the branch\'s first', (t) => {
   const w = built(t);
   w.other({ 'CHANGELOG.md': (s) => s.replace('# Changelog\n\n', `# Changelog\n\n${entry('Other')}`) });
   w.ok(w.stack('restack'));
   assert.equal(w.git(w.at.api, 'show', `${B1}:CHANGELOG.md`), `# Changelog\n\n${entry('Save (ADR 0002)')}${entry('Other')}## 2026-12-01: Start\n\nThe first version.`);
+});
+
+test('a changelog entry that was changed below replaces the old one above', (t) => {
+  const w = built(t);
+  w.ok(w.stack('start', '1'));
+  w.edit('api', 'CHANGELOG.md', (s) => s.replace(entry('Save (ADR 0002)'), entry('Save, better (ADR 0002)')));
+  w.commit('api', 'docs: better');
+  w.ok(w.stack('restack'));
+  assert.equal(w.git(w.at.api, 'show', `${B2}:CHANGELOG.md`), `# Changelog\n\n${entry('Share (ADR 0003, see ADR 0002)')}${entry('Save, better (ADR 0002)')}## 2026-12-01: Start\n\nThe first version.`);
 });
 
 test('a real conflict stops the restack, and it goes on after it was resolved', (t) => {
@@ -164,6 +210,7 @@ test('a real conflict stops the restack, and it goes on after it was resolved', 
   w.git(w.at.api, '-c', 'core.editor=true', 'rebase', '--continue');
   w.ok(w.stack('restack'));
   assert.equal(w.git(w.at.api, 'show', `${B2}:src/save.txt`), 'both');
+  assert.equal(w.git(w.at.api, 'branch', '--show-current'), B2); // where it was before the conflict
   assert.deepEqual(w.subjects('api', `${B1}..${B2}`), ['feat: share', 'docs: phase 2']);
 });
 
@@ -189,6 +236,65 @@ test('commits the user pushed to a branch are taken over, never overwritten', (t
   w.commit('api', 'fix: mine');
   assert.match(w.stack('push').err, /was not pushed/);
   assert.match(w.stack('restack').err, /has commits that are not in the local branch/);
+});
+
+test('push refuses to overwrite commits that a fetch elsewhere has already brought in', (t) => {
+  const w = built(t);
+  const c = path.join(w.dir, 'user');
+  w.git(w.dir, 'clone', '-q', '-b', B1, 'api.git', 'user');
+  write(path.join(c, 'src/user.txt'), 'by hand\n');
+  w.git(c, 'add', '-A');
+  w.git(c, 'commit', '-qm', 'by hand');
+  w.git(c, 'push', '-q');
+  w.git(path.join(w.dir, 'api'), 'fetch', '-q'); // the user's checkout shares its remote branches with the worktree
+  assert.match(w.stack('push').err, /origin\/feat\/saved-filters-1 has commits/);
+  w.ok(w.stack('restack'));
+  w.ok(w.stack('push'));
+  assert.equal(w.git(path.join(w.dir, 'api.git'), 'show', `${B2}:src/user.txt`), 'by hand');
+});
+
+test('a branch pushed without stack.sh can still be restacked and pushed', (t) => {
+  const w = built(t);
+  w.edit('api', 'src/share.txt', () => 'share more\n');
+  w.commit('api', 'feat: more');
+  w.git(w.at.api, 'push', '-q', 'origin', B2);
+  w.other({ 'src/other.txt': () => 'other\n' });
+  w.ok(w.stack('restack'));
+  w.ok(w.stack('restack'));
+  w.ok(w.stack('push'));
+});
+
+test('a merged pull request of an earlier feature with the same slug says nothing about this one', (t) => {
+  const w = built(t);
+  w.setPrs([{ repo: 'api', number: 1, headRefName: B1, baseRefName: 'main', state: 'MERGED', createdAt: '2026-03-01T10:00:00Z', mergedAt: '2026-03-02T10:00:00Z' }]);
+  const { out } = w.ok(w.stack('status'));
+  assert.match(out, /api: feat\/saved-filters-1, base main, no PR/);
+  assert.match(out, /api: feat\/saved-filters-2, base feat\/saved-filters-1/);
+});
+
+test('when GitHub cannot be asked, nothing is taken for unmerged', (t) => {
+  const w = built(t);
+  w.land('squash');
+  w.setPrs('HTTP 502: Bad gateway');
+  const before = w.git(w.at.api, 'rev-parse', B1, B2);
+  for (const cmd of ['status', 'restack', 'push']) {
+    const r = w.stack(cmd);
+    assert.equal(r.code, 1, cmd);
+    assert.match(r.err, /HTTP 502/, cmd);
+  }
+  assert.equal(w.git(w.at.api, 'rev-parse', B1, B2), before);
+  // a repo that isn't on GitHub has no pull requests, and that is no error
+  w.setPrs('none of the git remotes configured for this repository point to a known GitHub host');
+  assert.match(w.ok(w.stack('status')).out, /no PR/);
+});
+
+test('a phase that was merged without a local fix says so', (t) => {
+  const w = built(t);
+  w.ok(w.stack('start', '1'));
+  w.edit('api', 'src/save.txt', () => 'save, better\n');
+  w.commit('api', 'fix: review');
+  w.land('squash');
+  assert.match(w.ok(w.stack('restack')).err, /feat\/saved-filters-1 was merged without .* fix: review/);
 });
 
 test('a phase merged into a branch that had already landed is not taken for merged', (t) => {

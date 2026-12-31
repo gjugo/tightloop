@@ -9,15 +9,19 @@ const feature = fs.realpathSync(process.argv[2]);
 const marker = JSON.parse(fs.readFileSync(path.join(feature, '.tightloop.json'), 'utf8'));
 const own = (b) => b.startsWith(`${marker.branch}-`) && /^[1-9]\d*$/.test(b.slice(marker.branch.length + 1));
 
-const SHELL = new Set(['sh', 'bash', 'zsh']);
+const SHELL = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 
-/** The simple commands of a shell text, as word lists. Quotes are removed; $(…), `…` and ( ) hold commands of their own. */
+/** The simple commands of a shell text, as word lists, without quotes and redirects. $(…), `…` and ( ) hold commands too. */
 export const commands = (text) => parse(text.replace(/\\\n/g, ' '), 0, '').found;
 
 function parse(text, start, until) {
   const out = [[]], nested = [];
-  let heredocs = [], word = null, quote = '', i = start;
-  const end = () => { if (word !== null) out.at(-1).push(word); word = null; };
+  let heredocs = [], word = null, quote = '', target = false, i = start; // target: the next word is a redirect's
+  const end = () => {
+    if (word !== null && !target) out.at(-1).push(word);
+    if (word !== null) target = false;
+    word = null;
+  };
   const inner = (from) => {
     const r = parse(text, from, ')');
     nested.push(...r.found);
@@ -25,9 +29,9 @@ function parse(text, start, until) {
   };
   for (; i < text.length; i++) {
     const c = text[i];
-    if (quote === "'") {
+    if (quote === "'" || quote === "$'") {
       if (c === "'") quote = '';
-      else word += c;
+      else word += c === '\\' && quote === "$'" ? text[++i] ?? '' : c;
     } else if (c === '\\') {
       word = (word ?? '') + (text[++i] ?? '');
     } else if (c === '$' && text[i + 1] === '(') {
@@ -38,9 +42,15 @@ function parse(text, start, until) {
       nested.push(...commands(text.slice(i + 1, to < 0 ? undefined : to)));
       word = `${word ?? ''}$(…)`;
       i = to < 0 ? text.length : to;
+    } else if (c === '$' && /[\w{@*#?!$-]/.test(text[i + 1] ?? '')) {
+      word = `${word ?? ''}$…`; // the shell fills it in, so its value isn't known here
     } else if (quote) {
       if (c === quote) quote = '';
       else word += c;
+    } else if (text.startsWith("$'", i)) { // unlike in '…', a \' in it doesn't end it
+      quote = "$'";
+      word ??= '';
+      i++;
     } else if (c === "'" || c === '"') {
       quote = c;
       word ??= '';
@@ -51,24 +61,31 @@ function parse(text, start, until) {
       out.at(-1).push('<<<');
       i += 2;
     } else if (text.startsWith('<<', i)) {
-      const [all, dash, q, tag] = text.slice(i).match(/^<<(-?)[ \t]*(['"\\]?)([\w.-]+)['"]?/) ?? ['<<'];
-      if (tag) heredocs.push({ dash, literal: q !== '', tag, by: out.length - 1 });
+      const [all, dash, q, quoted, tag = quoted] = text.slice(i).match(/^<<(-?)[ \t]*(?:(['"])([\w.-]+)\2|\\?([\w.-]+))(?=[\s;&|<>)]|$)/) ?? ['<<'];
+      if (tag) heredocs.push({ dash, literal: Boolean(q) || all.includes('\\'), tag, by: out.length - 1 });
+      else nested.push(['<<']);
       end();
       i += all.length - 1;
+    } else if (c === '<' || c === '>') {
+      if (/^\d+$/.test(word ?? '')) word = null; // the 2 of 2>
+      end();
+      while (/[<>&|]/.test(text[i + 1] ?? '')) i++;
+      target = true;
     } else if (c === '\n') {
       end();
-      for (const h of heredocs) i = body(text, i + 1, h, out, nested);
+      for (const h of heredocs) i = body(text, i + 1, h, out, nested, until);
       heredocs = [];
       out.push([]);
     } else if (/\s/.test(c)) {
       end();
     } else if (c === '(') {
       end();
+      target = false;
       i = inner(i + 1);
       out.push([]);
     } else if (c === ')' && until) {
       break;
-    } else if (separates(c, text[i - 1], word)) {
+    } else if (separates(c, word)) {
       end();
       out.push([]);
     } else {
@@ -79,21 +96,24 @@ function parse(text, start, until) {
   return { found: [...out, ...nested].filter((w) => w.length), at: i };
 }
 
-/** Skips a heredoc's body and returns its last position. It is data, unless a shell on its line reads it. */
-function body(text, from, { dash, literal, tag, by }, out, nested) {
+/** Skips a heredoc's body and returns its last position. It is data, unless a shell on its line reads it or it has no end. */
+function body(text, from, { dash, literal, tag, by }, out, nested, until) {
   const lines = text.slice(from).split('\n');
-  const n = lines.findIndex((l) => (dash ? l.replace(/^\t+/, '') : l) === tag);
+  const bare = (l) => (dash ? l.replace(/^\t+/, '') : l);
+  // inside $( ), Bash also takes a last line like EOF)
+  const n = lines.findIndex((l) => bare(l) === tag || (until && bare(l).startsWith(tag + until)));
   const inside = (n < 0 ? lines : lines.slice(0, n)).join('\n');
-  if (out.slice(by).some((words) => words.some((w) => SHELL.has(path.basename(w))))) nested.push(...commands(inside));
+  if (n < 0 || out.slice(by).some((words) => words.some((w) => SHELL.has(path.basename(w))))) nested.push(...commands(inside));
   else if (!literal) nested.push(...commands(`: "${inside.replace(/"/g, '')}"`)); // $(…) in it still runs
-  return n < 0 ? text.length : from + lines.slice(0, n + 1).join('\n').length;
+  if (n < 0) return text.length;
+  const end = from + lines.slice(0, n + 1).join('\n').length;
+  return bare(lines[n]) === tag ? end : end - bare(lines[n]).length + tag.length - 1;
 }
 
-/** Does this unquoted character end a command? Not the & of 2>&1, and not a brace inside a word. */
-function separates(c, before, word) {
-  if (c === '&') return !/[<>]/.test(before ?? '');
+/** Does this unquoted character end a command? Not a brace inside a word. */
+function separates(c, word) {
   if (c === '{' || c === '}') return word === null;
-  return c === ';' || c === '|' || c === ')';
+  return c === ';' || c === '|' || c === '&' || c === ')';
 }
 
 // words that run the command after them, some with options and values of their own
@@ -107,7 +127,7 @@ function push(args) {
     if (['-o', '--push-option', '--receive-pack', '--exec', '--repo'].includes(a)) i++;
     else if (a === '--force' || /^-[a-zA-Z]*f/.test(a)) return 'git push --force can overwrite commits you have not seen. Use stack.sh push, or --force-with-lease';
     else if (['--all', '--branches', '--mirror', '--tags', '--delete', '--prune'].includes(a) || /^-[a-zA-Z]*d/.test(a)) return `git push ${a} touches more than this feature's branches`;
-    else if (!a.startsWith('-') && !/^\d*[<>]/.test(a)) refs.push(a);
+    else if (!a.startsWith('-')) refs.push(a);
   }
   if (refs.length < 2) return `name the branch: git push origin ${marker.branch}-<phase>`;
   for (const ref of refs.slice(1)) {
@@ -118,6 +138,8 @@ function push(args) {
 }
 
 function check(words) {
+  if (words[0] === '<<') return 'write the end word of a heredoc as one plain word, so that this check can read it';
+  if (words.some((w) => /^GIT_CONFIG\w*=/.test(w))) return 'no git configuration through the environment: it can hide what a command does';
   let i = 0;
   while (/^\w+=/.test(words[i] ?? '')) i++;
   // after such a word, anything that could be the command is looked at
@@ -131,17 +153,16 @@ function check(words) {
 function command(name, all) {
   if (name === 'eval') return bash(all.join(' '));
   if (name !== 'git' && name !== 'gh') {
-    const c = all.findIndex((a) => /^-[a-z]*c$/.test(a) || a === '<<<');
-    return c < 0 ? undefined : bash(all[c + 1] ?? '');
+    const c = all.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a) || a === '<<<');
+    return c < 0 ? undefined : bash(all.slice(c + 1).find((a) => !/^[-+]/.test(a)) ?? '');
   }
-  const args = all.filter((a, n) => !REDIRECT.test(a) && !/^\d*[<>]+$/.test(all[n - 1] ?? ''));
+  const args = all.filter((a, n) => a !== '<<<' && all[n - 1] !== '<<<');
   if (name === 'gh') return gh(args);
-  if (args.some((a) => /^alias\./i.test(a))) return 'no git aliases here: they hide what a command does';
+  if (args.some((a) => /^(--config-env=)?alias\./i.test(a))) return 'no git aliases here: they hide what a command does';
   const [verb, ...rest] = afterOptions(args, ['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
   return verb === 'push' ? push(rest) : undefined;
 }
 
-const REDIRECT = /^\d*[<>]/;
 const afterOptions = (args, withValue) => {
   let i = 0;
   while (args[i]?.startsWith('-')) i += withValue.includes(args[i]) ? 2 : 1;
@@ -175,6 +196,7 @@ function read({ value, flag }, args) {
 function gh(args) {
   const [topic, ...more] = afterOptions(args, ['-R', '--repo']);
   if (topic === 'api') return api(more);
+  if (topic === 'alias' && /^(set|import)$/.test(more[0])) return 'no gh aliases here: they hide what a command does';
   if (topic !== 'pr') return;
   let [verb, ...rest] = afterOptions(more, ['-R', '--repo']);
   if (verb === 'new') verb = 'create';
@@ -201,7 +223,7 @@ function api(args) {
   const methods = o.get('method').map((m) => m.toUpperCase());
   if (/^\/?graphql$/.test(endpoint)) {
     const queries = fields.filter((f) => f.startsWith('query=')).map((f) => f.slice(6).trim());
-    const reads = queries.length === 1 && /^(query\b|\{)/.test(queries[0]) && !/\bmutation\b|\$\(/.test(queries[0]) && !o.get('input').length;
+    const reads = queries.length === 1 && /^(query\b|\{)/.test(queries[0]) && !/\bmutation\b|\$[(…]/.test(queries[0]) && !o.get('input').length;
     return reads ? undefined : no;
   }
   if (methods.length ? methods.every((m) => m === 'GET') : !fields.length && !o.get('input').length) return;

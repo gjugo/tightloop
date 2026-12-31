@@ -73,7 +73,8 @@ copy_local_files() { # source target: ignored .env files, never those of product
     case "$(basename "$f" | tr '[:upper:]' '[:lower:]')" in .env | .env.* | .envrc) ;; *) continue ;; esac
     [ -f "$1/$f" ] || continue
     [ -e "$2/$f" ] && continue
-    case "$(echo "$f" | tr '[:upper:]' '[:lower:]')" in *prod* | *stag*) note "not copied: $f"; continue ;; esac
+    # "products" is no production
+    case "$(echo "$f" | tr '[:upper:]' '[:lower:]' | sed -E 's/product([^i]|$)/\1/g')" in *prod* | *stag*) note "not copied: $f"; continue ;; esac
     # ignored in the user's checkout, but maybe not on this branch: then it could be committed
     git -C "$2" check-ignore -q -- "$f" || { note "not copied, git doesn't ignore it on this branch: $f"; continue; }
     mkdir -p "$2/$(dirname "$f")"

@@ -21,7 +21,8 @@ questions, files and approval.
 - **Existing id:** read `docs/work/<id>/plan.md` and continue from its status. A `draft` goes on where it stopped. For
   an `approved` plan, change only what the user asks for, set it back to `draft`, and get approval again. If it
   isn't in this checkout, it has moved to its feature folder (the `worktree` skill's `list` shows it). Change it there,
-  after telling the user what is already built, and run that skill's `approve` once they approve again.
+  after telling the user what is already built, with the lowest phase checked out that isn't merged. Run that skill's
+  `approve` once they approve again.
 - Don't read plans of other features with status `done` unless the user asks.
 
 Read the project's `AGENTS.md` or `CLAUDE.md`. If there is a `docs/adr/`, list the title and status of every record,

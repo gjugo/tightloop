@@ -17,27 +17,46 @@ E
 
 on_github() { command -v gh >/dev/null && git -C "$1" remote get-url origin >/dev/null 2>&1; }
 
-pr_of() { # dir branch → its latest pull request as JSON, or nothing
+pr_of() { # dir branch → its latest pull request as JSON, or nothing. Fails when GitHub can't be asked
+  local err jq
   on_github "$1" || return 0
-  (cd "$1" && gh pr list --head "$2" --state all --json number,state,baseRefName,mergedAt,url --jq '.[0] // empty | tojson' 2>/dev/null) || true
+  # not one from before the plan, of an earlier feature with the same slug; a day less, because ids have the local date
+  jq="[.[] | select((.createdAt | fromdate) >= (\"${SINCE:-2000-01-01}T00:00:00Z\" | fromdate) - 86400)][0] // empty | tojson"
+  { err="$(cd "$1" && gh pr list --head "$2" --state all --json number,state,baseRefName,headRefOid,createdAt,mergedAt,url --jq "$jq" 2>&1 >&3)"; } 3>&1 || case "$err" in
+    *'known GitHub host'* | *'To get started with GitHub CLI'*) ;; # not on GitHub, or gh isn't used here
+    *) die "could not ask GitHub about $2: $err" ;;
+  esac
+}
+
+foreign() { # dir branch remote-tip: did somebody else push commits that the local branch doesn't have?
+  [ -n "$3" ] && [ "$3" != "$(conf "$1" "$2" pushed)" ] && ! git -C "$1" merge-base --is-ancestor "$3" "$2"
+}
+
+warn_left_out() { # repo-name dir branch merged-commit: local commits that came after what was merged
+  local at="$4" left
+  git -C "$2" cat-file -e "$at^{commit}" 2>/dev/null || at="$(conf "$2" "$3" pushed)"
+  [ -n "$at" ] || return 0
+  left="$(git -C "$2" log --cherry-pick --right-only --no-merges --format='%h %s' "$at...$3" "^$(base_of "$1")" | paste -sd, -)"
+  [ -z "$left" ] || note "$1: $3 was merged without these local commits: $left. Bring them in with the next open phase, or a pull request of their own"
 }
 
 is_merged() { # repo-name dir branch
   local pr base below at
   [ "$(conf "$2" "$3" merged)" = true ] && return 0
-  pr="$(pr_of "$2" "$3")"
+  pr="$(pr_of "$2" "$3")" || exit 1 # set -e is off in here
   if [ -n "$pr" ]; then
     [ "$(jq -r .state <<<"$pr")" = MERGED ] || return 1
     # merged into the branch of an earlier phase after that phase had landed: it never reached the base branch
     base="$(jq -r .baseRefName <<<"$pr")"
     if [[ "$base" =~ ^$PREFIX-[0-9]+$ ]]; then
-      below="$(pr_of "$2" "$base")"
+      below="$(pr_of "$2" "$base")" || exit 1
       at="$(jq -r '.mergedAt // empty' <<<"${below:-null}")"
       if [ -n "$at" ] && [[ "$(jq -r .mergedAt <<<"$pr")" > "$at" ]]; then
         note "$1: $3 was merged into $base after $base had landed, so it is not on the base branch. It needs a new pull request"
         return 1
       fi
     fi
+    warn_left_out "$1" "$2" "$3" "$(jq -r '.headRefOid // empty' <<<"$pr")"
   else
     # without a pull request: merged when its own commits are on the base branch
     [ "$(git -C "$2" rev-parse "$3")" != "$(conf "$2" "$3" fork)" ] || return 1
@@ -54,6 +73,8 @@ below() { # repo-name dir phase → what the phase's branch stands on: the neare
   done
   base_of "$1"
 }
+
+back_file() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/tightloop-back"; } # the branch to return to after a restack
 
 rebasing() { [ -d "$(git -C "$1" rev-parse --absolute-git-dir)/rebase-merge" ]; }
 
@@ -74,6 +95,7 @@ start() {
     d="$(dir_of "$r")"
     [ -d "$d" ] || die "the plan names repo '$r', which is not in this feature folder"
     b="$PREFIX-$phase"
+    rm -f "$(back_file "$d")"
     if has_branch "$d" "$b"; then
       git -C "$d" checkout -q "$b"
     else
@@ -87,14 +109,29 @@ start() {
 }
 
 # Two entries at the top of a changelog always conflict, and always resolve the same way: keep both, the branch's first.
+# When the branch only added an entry, that one goes on top of what is below. Otherwise it is a union of the lines.
 merge_changelog() { # dir file
   local t
   t="$(mktemp -d)"
   git -C "$1" show ":1:$2" >"$t/base" 2>/dev/null || : >"$t/base"
   git -C "$1" show ":2:$2" >"$t/below"
   git -C "$1" show ":3:$2" >"$t/own"
-  # a union can swallow the blank line between two entries
-  git merge-file -p --union "$t/own" "$t/base" "$t/below" | awk '/^## / && NR > 1 && last != "" { print "" } { print; last = $0 }' >"$1/$2"
+  perl -e '
+    my ($base, $own, $below) = map { open my $in, "<", $_ or die; [<$in>] } @ARGV;
+    my ($s, $p) = (0, 0);
+    $s++ while $s < @$base && $s < @$own && $base->[-1 - $s] eq $own->[-1 - $s];
+    my ($at, $n) = (@$base - $s, @$own - @$base); # own has n more lines, at this position
+    $p++ while $p < $at && $base->[$p] eq $own->[$p];
+    exit 1 if $n < 1 || $p < $at;
+    $at++ while $at < @$base && $own->[$at] !~ /^## / && $base->[$at] eq $own->[$at];
+    exit 1 if $own->[$at] !~ /^## / || grep { /^## / } @$base[0 .. $at - 1];
+    my ($top) = grep { $below->[$_] =~ /^## / } 0 .. $#$below;
+    exit 1 if !defined $top;
+    print @$below[0 .. $top - 1], @$own[$at .. $at + $n - 1], @$below[$top .. $#$below];
+  ' "$t/base" "$t/own" "$t/below" >"$t/merged" ||
+    # a union can swallow the blank line between two entries
+    git merge-file -p --union "$t/own" "$t/base" "$t/below" | awk '/^## / && NR > 1 && last != "" { print "" } { print; last = $0 }' >"$t/merged"
+  cat "$t/merged" >"$1/$2"
   rm -r "$t"
   git -C "$1" add -- "$2"
 }
@@ -127,7 +164,7 @@ edit_added() { # dir below old new slug: change an ADR's number, but only on lin
         my $was = $l[$i];
         $l[$i] =~ s/\b$o-\Q$s\E\b/$n-$s/g;
         $l[$i] =~ s/^# $o:/# $n:/ if $f =~ m{docs/adr/$n-};
-        $l[$i] =~ s/(\bADRs?\b)([^.;\n]*)/my ($a, $b) = ($1, $2); $b =~ s{\b$o\b}{$n}g; "$a$b"/ge;
+        $l[$i] =~ s/(\bADRs?\b|^- Status:)([^.;\n]*)/my ($a, $b) = ($1, $2); $b =~ s{\b$o\b}{$n}g; "$a$b"/ge;
         $changed ||= $l[$i] ne $was;
       }
       if ($changed) { open my $out, ">", $f or die; print $out @l; }')
@@ -179,7 +216,9 @@ restack() {
   for r in $(repos); do
     d="$(dir_of "$r")"
     if git -C "$d" remote get-url origin >/dev/null 2>&1; then git -C "$d" fetch -q --prune origin || die "$r: could not fetch"; fi
-    back="$(git -C "$d" branch --show-current)"
+    # kept in a file, because a conflict can stop this on another branch
+    back="$(back_file "$d")"
+    [ -f "$back" ] || git -C "$d" branch --show-current >"$back"
     for n in $(own_phases "$d"); do
       b="$PREFIX-$n"
       if is_merged "$r" "$d" "$b"; then echo "$r: $b is merged"; continue; fi
@@ -187,11 +226,12 @@ restack() {
 
       # commits that somebody else pushed to this branch
       remote="$(git -C "$d" rev-parse -q --verify "refs/remotes/origin/$b" || true)"
-      if [ -n "$remote" ] && [ "$remote" != "$(conf "$d" "$b" pushed)" ] && ! git -C "$d" merge-base --is-ancestor "$remote" "$b"; then
+      if foreign "$d" "$b" "$remote"; then
         git -C "$d" merge -q --ff-only "$remote" 2>/dev/null ||
           die "$r: origin/$b has commits that are not in the local branch. Bring them in (git cherry-pick), then: git -C $d config branch.$b.tightloop-pushed $remote"
         echo "$r: $b took over commits from origin"
       fi
+      [ -z "$remote" ] || set_conf "$d" "$b" pushed "$remote" # all of it is in the local branch, also after a rebase
 
       # a rebase that stopped at a conflict and was finished by hand
       pending="$(conf "$d" "$b" pending)"
@@ -221,7 +261,8 @@ restack() {
       fi
       renumber_adrs "$r" "$d" "$b" "$on" "$renames"
     done
-    [ -z "$back" ] || git -C "$d" checkout -q "$back"
+    [ ! -s "$back" ] || git -C "$d" checkout -q "$(cat "$back")"
+    rm "$back"
   done
 }
 
@@ -235,10 +276,15 @@ push() {
       if is_merged "$r" "$d" "$b"; then continue; fi
       on="$(below "$r" "$d" "$n")"
       [ "$(git -C "$d" rev-parse "$b")" != "$(git -C "$d" rev-parse "$on")" ] || continue # nothing in it yet
-      git -C "$d" merge-base --is-ancestor "$on" "$b" || die "$r: $b is not on top of $on; run restack first"
+      # news on the base branch can wait, as in any pull request; a phase below has to be in it whole
+      want="$on"
+      [ "$on" != "$(base_of "$r")" ] || want="$(fork_of "$r" "$d" "$b")"
+      { git -C "$d" merge-base --is-ancestor "$want" "$b" && git -C "$d" merge-base --is-ancestor "$want" "$on"; } || die "$r: $b is not on top of $on; run restack first"
       remote="$(git -C "$d" rev-parse -q --verify "refs/remotes/origin/$b" || true)"
       if [ "$remote" != "$(git -C "$d" rev-parse "$b")" ]; then
-        # the lease is what we last saw: a push by somebody else in between is refused, not overwritten
+        # any fetch in the user's checkout moves origin/$b too, so the lease alone would let their commits be overwritten
+        if foreign "$d" "$b" "$remote"; then die "$r: origin/$b has commits that are not in the local branch; run restack first"; fi
+        # and what was pushed after the last fetch is refused by the lease
         git -C "$d" push -q --force-with-lease="refs/heads/$b:$remote" origin "refs/heads/$b:refs/heads/$b" || die "$r: $b was not pushed"
         echo "$r: pushed $b"
       fi
@@ -297,9 +343,9 @@ adr() {
       cp "$(dirname "$0")/../references/adr-readme.md" "$d/docs/adr/README.md"
     fi
     n="$({ adr_numbers "$d" "$(base_of "$r")"; find "$d/docs/adr" -name '[0-9][0-9][0-9][0-9]-*.md' -exec basename {} \; | cut -c1-4; } | next_adr)"
-    sed -E -e "1,/^# /s/^# /# $n: /" -e '/^- (Phase|Repo): /d' "$f" >"$d/docs/adr/$n-$slug.md"
+    awk -v n="$n" '!title && sub(/^# /, "# " n ": ") { title = 1 } !/^- (Phase|Repo): / { print }' "$f" >"$d/docs/adr/$n-$slug.md"
     rm "$f"
-    N="$n" S="$slug" perl -pi -e 's/\b\Q$ENV{S}\E \(new\)/$ENV{N}-$ENV{S} (new)/ if /^ADRs:/' "$PLAN"
+    N="$n" S="$slug" perl -pi -e 's/(?<![\w-])\Q$ENV{S}\E \(new\)/$ENV{N}-$ENV{S} (new)/ if /^ADRs:/' "$PLAN"
     echo "$r: docs/adr/$n-$slug.md"
   done
 }

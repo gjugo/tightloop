@@ -6,6 +6,10 @@ import { execFileSync } from 'node:child_process';
 
 const file = process.env.FAKE_GH;
 const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+if (typeof all === 'string') { // an error message instead of a list
+  console.error(all);
+  process.exit(1);
+}
 const args = process.argv.slice(2);
 const flag = (n) => { const i = args.indexOf(n); return i < 0 ? undefined : args[i + 1]; };
 const repo = path.basename(execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim(), '.git');
@@ -25,7 +29,7 @@ if (args[0] === 'pr' && args[1] === 'list') {
   const from = flag('--body-file');
   const body = from ? fs.readFileSync(from === '-' ? 0 : from, 'utf8') : flag('--body');
   const number = mine.length + 1;
-  const pr = { repo, number, title: flag('--title'), body, headRefName: head, baseRefName: flag('--base') ?? 'main', state: 'OPEN', url: `https://github.invalid/${repo}/pull/${number}` };
+  const pr = { repo, number, title: flag('--title'), body, headRefName: head, baseRefName: flag('--base') ?? 'main', state: 'OPEN', createdAt: new Date().toISOString().replace(/\.\d+/, ''), url: `https://github.invalid/${repo}/pull/${number}` };
   fs.writeFileSync(file, JSON.stringify([...all, pr]));
   console.log(pr.url);
 } else {

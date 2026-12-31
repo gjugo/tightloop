@@ -133,12 +133,12 @@ test('nothing is removed when the databases cannot be dropped', (t) => {
 
 test('local env files are copied, those of production and staging are not', (t) => {
   const w = shop(t);
-  const files = ['.env', '.env.Production', '.env.staging.local', 'app/.env.test', 'deploy/production/.env', 'node_modules/x/.env'];
+  const files = ['.env', '.env.Production', '.env.staging.local', 'app/.env.test', 'deploy/production/.env', 'node_modules/x/.env', 'packages/products/.env', 'product-api/.env'];
   for (const f of files) write(path.join(w.ui, f), 'A=1\n');
   fs.chmodSync(path.join(w.ui, '.env'), 0o600);
   w.add();
   const { out } = w.wt('create', ID);
-  assert.deepEqual(files.filter((f) => has(out, 'ui', f)), ['.env', 'app/.env.test']);
+  assert.deepEqual(files.filter((f) => has(out, 'ui', f)), ['.env', 'app/.env.test', 'packages/products/.env', 'product-api/.env']);
   assert.equal(fs.statSync(path.join(out, 'ui/.env')).mode & 0o777, 0o600);
 });
 

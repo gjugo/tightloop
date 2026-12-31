@@ -20,7 +20,7 @@ Scripts are in `scripts/` in this skill's folder. Run them by their full path fr
 2. Read the folder's `AGENTS.md`, the plan, and the `AGENTS.md` or `CLAUDE.md` of each repo you will touch.
 3. By the plan's status:
    - `draft`: not approved. Stop and say so.
-   - `approved`: start with phase 1.
+   - `approved`: start with phase 1. After a change of a plan that was already being built: the first unfinished phase.
    - `building` or `qa`: go on with the first phase that isn't finished. Commit or undo what a crash left behind.
    - `blocked`: go on if the user has answered the question; otherwise ask it again and stop.
    - `done`: the work is with the user. Go to "After the pull requests".
@@ -118,7 +118,9 @@ comments.
 
 - **Changes requested:** `stack.sh start <phase>` of that pull request, then the change, a review of it, the gates, a QA
   round, and the existing changelog entry updated, not a second one. A change to an acceptance criterion needs the
-  user's own word; then edit the plan and run the `worktree` skill's `approve`.
+  user's own word; then edit the plan in the lowest open phase, so that every phase above gets it, and run the
+  `worktree` skill's `approve`.
+- **A branch without a pull request**, or one that `stack.sh` says needs a new one: go through step 7 for its phase.
 - **Always then:** `stack.sh restack`, the gates again in every phase whose code changed, `check.sh` with a new QA round
   where it asks for one, and `stack.sh push`. It also points the pull requests at their new bases. If force-pushes are
   not allowed in this session, tell the user to run `stack.sh push`, with its full path.

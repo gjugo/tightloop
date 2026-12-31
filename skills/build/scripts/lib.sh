@@ -10,6 +10,7 @@ while [ "$FEATURE" != / ] && [ ! -f "$FEATURE/.tightloop.json" ]; do FEATURE="$(
 MARKER="$FEATURE/.tightloop.json"
 [ -f "$MARKER" ] || die "not in a feature folder (no .tightloop.json here or above)"
 ID="$(jq -r .id "$MARKER")"
+SINCE="$(sed -nE 's/^([0-9]{4}-[0-9]{2}-[0-9]{2})-.*/\1/p' <<<"$ID")"
 SLUG="$(echo "$ID" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//')"
 PREFIX="$(jq -r .branch "$MARKER")"
 HOME_NAME="$(jq -r .home "$MARKER")"
@@ -26,8 +27,8 @@ HOME_DIR="$(dir_of "$HOME_NAME")"
 WORK="docs/work/$ID"
 PLAN="$HOME_DIR/$WORK/plan.md"
 
-phase_text() { # the lines of one phase of the plan
-  awk -v want="$1" '/^#### Phase /{ n++ } /^#{1,3} /{ n = (/^### Phases/ ? 0 : -999) } n == want' "$PLAN"
+phase_text() { # the lines of one phase of the plan. No {1,3} in awk: the mawk of older Debian and Ubuntu can't read it
+  awk -v want="$1" '/^#### Phase /{ n++ } /^##?#? /{ n = (/^### Phases/ ? 0 : -999) } n == want' "$PLAN"
 }
 phase_count() { awk '/^#### Phase /{ n++ } END { print n + 0 }' "$PLAN"; }
 
