@@ -73,7 +73,8 @@ to follow the `qa` skill with these arguments. For the last phase add `whole fea
 Afterwards run `check.sh --after-qa`, undo whatever it lists, and commit `qa.md`.
 
 - **pass:** go on.
-- **fail:** set the status to `building`, fix the problems, review only the fix, run the gates, and call QA again.
+- **fail:** set the status to `building`, fix the problems, each with a test that would have caught it where the project can
+  have one, review only the fix, run the gates, and call QA again.
 
 At most 3 rounds per phase. Stop earlier when the same criterion fails twice for the same reason.
 
@@ -121,6 +122,7 @@ comments.
 - **Always then:** `stack.sh restack`, the gates again in every phase whose code changed, `check.sh` with a new QA round
   where it asks for one, and `stack.sh push`. It also points the pull requests at their new bases. If force-pushes are
   not allowed in this session, tell the user to run `stack.sh push`, with its full path.
+- **Review comments:** answer each with what you did. Don't resolve or merge anything for the user.
 - If `restack` renumbered an ADR, correct the number in the other repos and in the pull request texts.
 
 ## Limits

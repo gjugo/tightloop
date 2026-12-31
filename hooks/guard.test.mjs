@@ -30,6 +30,9 @@ test('pushes: only the feature\'s own branches, by name, never by force', (t) =>
     "cat > notes.md <<'EOF'\ngit push origin main\nEOF",
     'git stash push -m x',
     'git status',
+    'timeout 60 git status',
+    "bash <<'EOF'\ngit status\nEOF",
+    "git commit -F - <<'EOF'\nDon't run `git push origin main`\nEOF",
   ]) assert.equal(bash(c), '', c);
   for (const c of [
     'git push', 'git push origin', 'git push origin main', 'git push origin HEAD', 'git push origin HEAD:main',
@@ -41,18 +44,26 @@ test('pushes: only the feature\'s own branches, by name, never by force', (t) =>
     'x=$(git push origin main)', 'echo "`git push origin main`"', 'bash -c "git push origin main"', 'eval "git push origin main"',
     'GIT_TRACE=1 git push origin main', 'env A=1 git push origin main', '/usr/bin/git push origin main', 'git -c a.b=c -C solo push origin main',
     'git \\\n push origin main', '"git" push origin ma"in"', 'cat <<EOF\nhi\nEOF\ngit push origin main', 'git push origin main &',
+    'timeout 60 git push origin main', 'timeout -k 5 60 git push origin main', 'env -u X git push origin main', 'stdbuf -oL git push origin main', 'sudo -u me git push origin main',
+    'echo main | xargs -n 1 git push origin', 'bash <<EOF\ngit push origin main\nEOF', "sh -s <<'EOF'\ngit push origin main\nEOF", 'cat <<EOF | bash\ngit push origin main\nEOF',
+    'cat <<EOF\n$(git push origin main)\nEOF', 'bash <<< "git push origin main"', "cat <<'A'\nx\nA\ngit push origin main",
   ]) assert.match(bash(c), /^tightloop: /, c);
 });
 
 test('merging is the user\'s', (t) => {
   const { bash } = setup(t);
-  for (const c of ['gh pr merge 1', 'gh pr merge --auto --squash', 'gh -R a/b pr merge 1', 'cd solo && gh pr merge', 'gh api -X PUT repos/a/b/pulls/1/merge', 'gh api repos/a/b/merges -f base=main', "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'"]) assert.match(bash(c), /only the user merges/, c);
-  for (const c of ['gh pr view 1 --json mergeable', 'gh pr list --state merged', 'gh api repos/a/b/pulls/1', 'gh run list']) assert.equal(bash(c), '', c);
+  for (const c of ['gh pr merge 1', 'gh pr merge --auto --squash', 'gh -R a/b pr merge 1', 'cd solo && gh pr merge', 'gh api -X PUT repos/a/b/pulls/1/merge', 'gh api repos/a/b/merges -f base=main', "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'",
+    'gh api -XPATCH repos/a/b/git/refs/heads/main -f sha=1', 'gh api --method=DELETE repos/a/b/git/refs/heads/x', 'gh api repos/a/b/pulls -f head=x -f base=main', 'gh api repos/a/b/issues/1 --input x.json', 'gh api graphql --input q.json',
+    'gh api graphql -F query=@q.graphql', "gh api graphql -f query='mutation { updateRef(input: {}) { x } }'"]) assert.match(bash(c), /only the user merges/, c);
+  for (const c of ['gh pr view 1 --json mergeable', 'gh pr list --state merged', 'gh api repos/a/b/pulls/1', 'gh run list', 'gh api -X GET search/issues -f q=x', 'gh api repos/a/b/pulls/1/comments/5/replies -f body=Done',
+    "gh api graphql -f query='query { repository(owner: \"a\", name: \"b\") { pullRequest(number: 1) { mergeable mergedAt headRefName } } }'", "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }'"]) assert.equal(bash(c), '', c);
 });
 
 test('a pull request needs a passed check, a draft does not', (t) => {
   const { bash } = setup(t);
-  for (const c of ['gh pr create --title x --body y', 'gh pr create --head feat/saved-filters-1', 'gh pr new', 'gh pr ready 1']) assert.match(bash(c), /check.sh says:[\s\S]*not done: T1/, c);
+  for (const c of ['gh pr create --head feat/saved-filters-1 --title x', 'gh pr new -Hfeat/saved-filters-1', 'gh pr ready feat/saved-filters-1']) assert.match(bash(c), /check.sh says:[\s\S]*not done: T1/, c);
+  // which phase to check has to be in the command
+  for (const c of ['gh pr create --title x --body y', 'gh pr create --head main', 'gh pr ready', 'gh pr ready 1']) assert.match(bash(c), /name the branch/, c);
   for (const c of ['gh pr create --draft --title x', 'gh pr create -d', 'gh pr ready 1 --undo', 'gh pr edit 1 --base main']) assert.equal(bash(c), '', c);
 });
 
@@ -74,6 +85,7 @@ test('edits stay in the feature folder or in temporary folders', (t) => {
   const env = { TMPDIR: path.join(dir, 'tmp') };
   fs.mkdirSync(env.TMPDIR);
   fs.symlinkSync(solo, path.join(folder, 'link'));
+  fs.symlinkSync('/etc/not-there-yet', path.join(folder, 'dangling'));
   const why = (tool, file) => call(tool, { [tool === 'NotebookEdit' ? 'notebook_path' : 'file_path']: file }, { env }).why;
   for (const f of ['solo/src/new/a.ts', 'AGENTS.md']) assert.equal(why('Write', path.join(folder, f)), '', f);
   assert.equal(why('Write', path.join(env.TMPDIR, 'x')), '');
@@ -83,7 +95,7 @@ test('edits stay in the feature folder or in temporary folders', (t) => {
     assert.match(why('Write', f), /user's own checkout/, f);
     assert.match(call('Write', { file_path: f }, { env: { TMPDIR: dir } }).why, /user's own checkout/, f);
   }
-  for (const f of [path.join(folder, '../other/x'), `${folder}-2/x`, '/etc/hosts']) {
+  for (const f of [path.join(folder, '../other/x'), `${folder}-2/x`, '/etc/hosts', path.join(folder, 'dangling')]) {
     for (const tool of ['Write', 'Edit', 'NotebookEdit']) assert.match(why(tool, f), /outside this feature's folder/, `${tool} ${f}`);
   }
   assert.match(why('Edit', path.join(folder, '.tightloop.json')), /marker file/);

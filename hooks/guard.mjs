@@ -11,12 +11,17 @@ const own = (b) => b.startsWith(`${marker.branch}-`) && /^[1-9]\d*$/.test(b.slic
 
 /** The simple commands of a shell line, as word lists. Quotes are removed; $(…), `…` and ( ) start a new command. */
 export function commands(line) {
-  const text = line.replace(/\\\n/g, ' ').replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, '$3'); // heredoc bodies are data
+  const nested = [];
+  // a heredoc's body is data, unless a shell reads it; without quotes around its end word, $(…) in it still runs
+  const text = line.replace(/\\\n/g, ' ').replace(/([^\n]*?)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n?[ \t]*\3(?=\n|$)/g, (_, before, quote, end, after, body) => {
+    if (/\b(ba|z)?sh\b[^|;&]*$/.test(before) || /\|\s*(ba|z)?sh\b/.test(after)) nested.push(...commands(body));
+    else if (!quote) nested.push(...commands(`: "${body.replace(/"/g, '')}"`));
+    return `${before} ${after}`;
+  });
   const out = [[]];
   let word = null;
   const end = () => { if (word !== null) out.at(-1).push(word); word = null; };
   const next = () => { end(); out.push([]); };
-  const nested = [];
   for (let i = 0, quote = ''; i < text.length; i++) {
     const c = text[i];
     if (quote === "'") { if (c === "'") quote = ''; else word += c; continue; }
@@ -38,7 +43,9 @@ export function commands(line) {
   return [...out, ...nested].filter((w) => w.length);
 }
 
-const LEAD = new Set(['command', 'exec', 'env', 'sudo', 'nohup', 'time', 'nice', 'then', 'do', 'else', 'if', 'while', 'until', '!', 'xargs', 'builtin']);
+// words that run the command after them, some with options and values of their own
+const LEAD = new Set(['command', 'builtin', 'exec', 'env', 'sudo', 'doas', 'nohup', 'time', 'nice', 'timeout', 'gtimeout', 'stdbuf', 'setsid', 'caffeinate', 'xargs', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!']);
+const WATCHED = new Set(['git', 'gh', 'sh', 'bash', 'zsh', 'eval']);
 
 function push(args) {
   const refs = [];
@@ -59,11 +66,13 @@ function push(args) {
 
 function check(words) {
   let i = 0;
-  while (i < words.length && (/^\w+=/.test(words[i]) || LEAD.has(words[i]) || (i && /^-/.test(words[i])))) i++;
+  while (/^\w+=/.test(words[i] ?? '')) i++;
+  if (LEAD.has(path.basename(words[i] ?? ''))) i = words.findIndex((w) => WATCHED.has(path.basename(w)));
+  if (i < 0) return;
   const name = path.basename(words[i] ?? '');
   let args = words.slice(i + 1);
   if (['sh', 'bash', 'zsh'].includes(name)) {
-    const c = args.findIndex((a) => /^-[a-z]*c$/.test(a));
+    const c = args.findIndex((a) => /^-[a-z]*c$/.test(a) || a === '<<<');
     return c < 0 ? undefined : bash(args[c + 1] ?? '');
   }
   if (name === 'eval') return bash(args.join(' '));
@@ -73,26 +82,42 @@ function check(words) {
   }
   if (name !== 'gh') return;
   const merge = 'only the user merges';
-  if (args[0] === 'api') return args.some((a) => /\/merges?\b|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/.test(a)) ? merge : undefined;
+  if (args[0] === 'api') return api(args.slice(1)) ? 'gh api may only read, and answer comments: only the user merges, and branches change through git push' : undefined;
   const at = args.indexOf('pr');
   if (at < 0) return;
   args = args.slice(at + 1).filter((a, n, all) => !['-R', '--repo'].includes(a) && !['-R', '--repo'].includes(all[n - 1]));
   if (args[0] === 'merge') return merge;
   const draft = args.some((a) => a === '--draft' || a === '-d' || a === '--draft=true');
   if (!(['create', 'new'].includes(args[0]) && !draft) && !(args[0] === 'ready' && !args.includes('--undo'))) return;
-  const h = args.findIndex((a) => /^(--head|-H)(=|$)/.test(a));
-  const head = h < 0 ? '' : (args[h].split('=')[1] ?? args[h + 1] ?? '');
-  const phase = own(head) ? [head.slice(marker.branch.length + 1)] : [];
+  // the check is for one phase, so the command has to say which: with --head, or as the argument of `ready`
+  const h = args.findIndex((a) => /^(--head(=|$)|-H)/.test(a));
+  const head = args[0] === 'ready' ? args.slice(1).find((a) => !a.startsWith('-')) : h < 0 ? '' : args[h].replace(/^(--head|-H)=?/, '') || args[h + 1];
+  if (!own(head ?? '')) return `name the branch: gh pr ${args[0]} ${args[0] === 'ready' ? '' : '--head '}${marker.branch}-<phase>`;
   const script = path.join(import.meta.dirname, '../skills/build/scripts/check.sh');
-  const r = spawnSync('bash', [script, ...phase], { cwd: feature, encoding: 'utf8', timeout: 50_000 });
+  const r = spawnSync('bash', [script, head.slice(marker.branch.length + 1)], { cwd: feature, encoding: 'utf8', timeout: 50_000 });
   if (r.status !== 0) return `no pull request without a passed check, except with --draft. check.sh says:\n${r.stdout ?? ''}${r.stderr ?? ''}`;
+}
+
+/** Does this `gh api` call write anything but an answer to a review? */
+function api(args) {
+  const m = args.findIndex((a) => /^(-X|--method)/.test(a));
+  const method = m < 0 ? '' : (args[m].replace(/^(-X|--method)=?/, '') || args[m + 1] || '').toUpperCase();
+  const all = args.join(' ');
+  if (args.some((a) => /^\/?graphql$/.test(a))) return /(^|\s)--input|=@|\$/.test(all.replace(/\$\w+\s*:|:\s*\$\w+/g, '')) || (/\bmutation\b/.test(all) && !/resolveReviewThread|addPullRequestReviewThreadReply|addComment\b/.test(all)) || /merge|Ref\b|enqueue/i.test(all.replace(/mergeable\w*|mergeState\w*|mergedAt|merged\b|(base|head)Ref\w*/g, ''));
+  const writes = method ? method !== 'GET' : args.some((a) => /^(-f|-F|--field|--raw-field|--input)/.test(a));
+  return writes && !args.some((a) => /\/(comments|replies|reactions)(\/\d+)?(\/(replies|reactions))?$/.test(a));
 }
 
 const bash = (line) => { for (const words of commands(line)) { const why = check(words); if (why) return why; } };
 
 /** Where a file really is: links are followed as far as the path exists. */
-function real(file) {
-  try { return fs.realpathSync(file); } catch { return path.join(real(path.dirname(file)), path.basename(file)); }
+function real(file, depth = 0) {
+  try { return fs.realpathSync(file); } catch { /* it doesn't exist yet, or is a link to something that doesn't */ }
+  const at = path.join(real(path.dirname(file)), path.basename(file));
+  const link = fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() && fs.readlinkSync(at);
+  if (!link) return at;
+  if (depth > 20) throw new Error(`too many links: ${file}`);
+  return real(path.resolve(path.dirname(at), link), depth + 1);
 }
 
 function edit(file, cwd) {
