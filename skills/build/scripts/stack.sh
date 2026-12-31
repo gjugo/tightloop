@@ -47,12 +47,12 @@ is_merged() { # repo-name dir branch
 }
 
 below() { # repo-name dir phase → what the phase's branch stands on: the nearest open phase below, or the base branch
-  local n found=""
-  for n in $(own_phases "$2"); do
-    [ "$n" -lt "$3" ] || break
-    is_merged "$1" "$2" "$PREFIX-$n" || found="$PREFIX-$n"
+  local n
+  for n in $(own_phases "$2" | sort -rn); do
+    [ "$n" -lt "$3" ] || continue
+    is_merged "$1" "$2" "$PREFIX-$n" || { echo "$PREFIX-$n"; return; }
   done
-  echo "${found:-$(base_of "$1")}"
+  base_of "$1"
 }
 
 rebasing() { [ -d "$(git -C "$1" rev-parse --absolute-git-dir)/rebase-merge" ]; }
@@ -68,7 +68,7 @@ need_clean() {
 
 start() {
   local phase="${1:-}" r d b on
-  [[ "$phase" =~ ^[1-9][0-9]*$ ]] && [ "$phase" -le "$(phase_count)" ] || die "which phase? The plan has $(phase_count)"
+  need_phase "$phase"
   need_clean
   for r in $(phase_repos "$phase"); do
     d="$(dir_of "$r")"
@@ -144,8 +144,7 @@ renumber_adrs() { # repo-name dir branch below inherited-renames
   for f in $own; do
     num="${f%%-*}" slug="${f#*-}"
     echo "$taken" | grep -qx "$num" || continue
-    new="$({ echo "$taken"; adr_numbers "$2" "$3"; echo "$mine" | awk 'NF { print $2 }'; } | sort -n | tail -1)"
-    new="$(printf '%04d' $((10#$new + 1)))"
+    new="$({ echo "$taken"; adr_numbers "$2" "$3"; echo "$mine" | awk 'NF { print $2 }'; } | next_adr)"
     git -C "$2" mv "docs/adr/$f.md" "docs/adr/$new-$slug.md"
     mine="$mine$num $new $slug"$'\n'
   done
@@ -283,7 +282,7 @@ status() {
 
 adr() {
   local phase="${1:-}" f slug r d n
-  [[ "$phase" =~ ^[1-9][0-9]*$ ]] || die "which phase?"
+  need_phase "$phase"
   for f in "$HOME_DIR/$WORK"/adr/*.md; do
     [ -f "$f" ] || continue
     n="$(adr_phase "$f")"
@@ -297,8 +296,7 @@ adr() {
       mkdir -p "$d/docs/adr"
       cp "$(dirname "$0")/../references/adr-readme.md" "$d/docs/adr/README.md"
     fi
-    n="$({ adr_numbers "$d" "$(base_of "$r")"; find "$d/docs/adr" -name '[0-9][0-9][0-9][0-9]-*.md' -exec basename {} \; | cut -c1-4; echo 0000; } | sort -n | tail -1)"
-    n="$(printf '%04d' $((10#$n + 1)))"
+    n="$({ adr_numbers "$d" "$(base_of "$r")"; find "$d/docs/adr" -name '[0-9][0-9][0-9][0-9]-*.md' -exec basename {} \; | cut -c1-4; } | next_adr)"
     sed -E -e "1,/^# /s/^# /# $n: /" -e '/^- (Phase|Repo): /d' "$f" >"$d/docs/adr/$n-$slug.md"
     rm "$f"
     N="$n" S="$slug" perl -pi -e 's/\b\Q$ENV{S}\E \(new\)/$ENV{N}-$ENV{S} (new)/ if /^ADRs:/' "$PLAN"
@@ -308,7 +306,7 @@ adr() {
 
 merged() {
   local r d
-  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || die "which phase?"
+  need_phase "${1:-}"
   for r in $(repos); do
     d="$(dir_of "$r")"
     if has_branch "$d" "$PREFIX-$1"; then set_conf "$d" "$PREFIX-$1" merged true; fi

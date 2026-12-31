@@ -21,8 +21,7 @@ if [ "${1:-}" = --after-qa ]; then
 fi
 
 PHASE="${1:-$(git -C "$HOME_DIR" branch --show-current | sed -nE "s|^$PREFIX-([0-9]+)\$|\1|p")}"
-[[ "$PHASE" =~ ^[1-9][0-9]*$ ]] || die "which phase? check.sh <phase>"
-[ "$PHASE" -le "$(phase_count)" ] || die "the plan has no phase $PHASE"
+need_phase "$PHASE"
 BRANCH="$PREFIX-$PHASE"
 [ "$(git -C "$HOME_DIR" branch --show-current)" = "$BRANCH" ] || die "$BRANCH is not checked out in $HOME_NAME; run: stack.sh start $PHASE"
 
@@ -76,17 +75,17 @@ for r in $(repos); do
   d="$(dir_of "$r")"
   has_branch "$d" "$BRANCH" || continue
   for n in $(adr_numbers "$d" "$BRANCH" | sort | uniq -d); do bad "$r: two ADRs have the number $n"; done
-  fork="$(conf "$d" "$BRANCH" fork)"
-  for f in $(git -C "$d" diff --no-renames --name-only --diff-filter=A "${fork:-$(base_of "$r")}" "$BRANCH" -- docs/adr | grep -E '/[0-9]{4}-' || true); do
+  fork="$(fork_of "$r" "$d" "$BRANCH")"
+  for f in $(git -C "$d" diff --no-renames --name-only --diff-filter=A "$fork" "$BRANCH" -- docs/adr | grep -E '/[0-9]{4}-' || true); do
     n="$(basename "$f" | cut -c1-4)"
     git -C "$d" show "$BRANCH:$f" | grep -q "^# $n: " || bad "$r: the title of $f doesn't start with '# $n: '"
     if git -C "$d" show "$BRANCH:$f" | grep -qE '^- Status: *proposed'; then bad "$r: $f is still 'proposed'"; fi
   done
 
   # 4. the changelog, where the pull request changes more than the feature's own documents
-  git -C "$d" diff --quiet "${fork:-$(base_of "$r")}" "$BRANCH" -- "${AFTER_QA[@]}" && continue
+  git -C "$d" diff --quiet "$fork" "$BRANCH" -- "${AFTER_QA[@]}" && continue
   grep -qE "^Changelog: (.*[ ,])?$r([ ,:].*)?$" "$PLAN" && continue # the plan says how this repo does it instead
-  git -C "$d" diff -U0 "${fork:-$(base_of "$r")}" "$BRANCH" -- CHANGELOG.md | grep -qE '^\+[^+]' || bad "$r: no new entry in CHANGELOG.md"
+  git -C "$d" diff -U0 "$fork" "$BRANCH" -- CHANGELOG.md | grep -qE '^\+[^+]' || bad "$r: no new entry in CHANGELOG.md"
 done
 
 [ -z "$FAILED" ] || exit 1

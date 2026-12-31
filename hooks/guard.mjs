@@ -9,43 +9,96 @@ const feature = fs.realpathSync(process.argv[2]);
 const marker = JSON.parse(fs.readFileSync(path.join(feature, '.tightloop.json'), 'utf8'));
 const own = (b) => b.startsWith(`${marker.branch}-`) && /^[1-9]\d*$/.test(b.slice(marker.branch.length + 1));
 
-/** The simple commands of a shell line, as word lists. Quotes are removed; $(…), `…` and ( ) start a new command. */
-export function commands(line) {
-  const nested = [];
-  // a heredoc's body is data, unless a shell reads it; without quotes around its end word, $(…) in it still runs
-  const text = line.replace(/\\\n/g, ' ').replace(/([^\n]*?)<<-?\s*(['"]?)(\w+)\2([^\n]*)\n([\s\S]*?)\n?[ \t]*\3(?=\n|$)/g, (_, before, quote, end, after, body) => {
-    if (/\b(ba|z)?sh\b[^|;&]*$/.test(before) || /\|\s*(ba|z)?sh\b/.test(after)) nested.push(...commands(body));
-    else if (!quote) nested.push(...commands(`: "${body.replace(/"/g, '')}"`));
-    return `${before} ${after}`;
-  });
-  const out = [[]];
-  let word = null;
+const SHELL = new Set(['sh', 'bash', 'zsh']);
+
+/** The simple commands of a shell text, as word lists. Quotes are removed; $(…), `…` and ( ) hold commands of their own. */
+export const commands = (text) => parse(text.replace(/\\\n/g, ' '), 0, '').found;
+
+function parse(text, start, until) {
+  const out = [[]], nested = [];
+  let heredocs = [], word = null, quote = '', i = start;
   const end = () => { if (word !== null) out.at(-1).push(word); word = null; };
-  const next = () => { end(); out.push([]); };
-  for (let i = 0, quote = ''; i < text.length; i++) {
+  const inner = (from) => {
+    const r = parse(text, from, ')');
+    nested.push(...r.found);
+    return r.at;
+  };
+  for (; i < text.length; i++) {
     const c = text[i];
-    if (quote === "'") { if (c === "'") quote = ''; else word += c; continue; }
-    if (c === '\\') { word = (word ?? '') + (text[++i] ?? ''); continue; }
-    if ((c === '$' && text[i + 1] === '(') || c === '`') { // read what is inside as commands of its own
-      const from = i + (c === '`' ? 1 : 2);
-      let to = from;
-      for (let depth = 1; to < text.length; to++) {
-        if (c === '`' ? text[to] === '`' : (depth += text[to] === '(' ? 1 : text[to] === ')' ? -1 : 0) === 0) break;
-      }
-      nested.push(...commands(text.slice(from, to)));
+    if (quote === "'") {
+      if (c === "'") quote = '';
+      else word += c;
+    } else if (c === '\\') {
+      word = (word ?? '') + (text[++i] ?? '');
+    } else if (c === '$' && text[i + 1] === '(') {
+      i = inner(i + 2);
       word = `${word ?? ''}$(…)`;
-      i = to;
-    } else if (quote) { if (c === quote) quote = ''; else word += c; } else if (c === "'" || c === '"') { quote = c; word ??= ''; } else if (c === '#' && word === null) { while (i + 1 < text.length && text[i + 1] !== '\n') i++; } else if (/[;&|\n(){}]/.test(c) && !(c === '&' && /[<>]/.test(text[i - 1] ?? '')) && !(/[{}]/.test(c) && word !== null)) next();
-    else if (/\s/.test(c)) end();
-    else word = (word ?? '') + c;
+    } else if (c === '`') {
+      const to = text.indexOf('`', i + 1);
+      nested.push(...commands(text.slice(i + 1, to < 0 ? undefined : to)));
+      word = `${word ?? ''}$(…)`;
+      i = to < 0 ? text.length : to;
+    } else if (quote) {
+      if (c === quote) quote = '';
+      else word += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      word ??= '';
+    } else if (c === '#' && word === null) {
+      while (i + 1 < text.length && text[i + 1] !== '\n') i++;
+    } else if (text.startsWith('<<<', i)) {
+      end();
+      out.at(-1).push('<<<');
+      i += 2;
+    } else if (text.startsWith('<<', i)) {
+      const [all, dash, q, tag] = text.slice(i).match(/^<<(-?)[ \t]*(['"\\]?)([\w.-]+)['"]?/) ?? ['<<'];
+      if (tag) heredocs.push({ dash, literal: q !== '', tag, by: out.length - 1 });
+      end();
+      i += all.length - 1;
+    } else if (c === '\n') {
+      end();
+      for (const h of heredocs) i = body(text, i + 1, h, out, nested);
+      heredocs = [];
+      out.push([]);
+    } else if (/\s/.test(c)) {
+      end();
+    } else if (c === '(') {
+      end();
+      i = inner(i + 1);
+      out.push([]);
+    } else if (c === ')' && until) {
+      break;
+    } else if (separates(c, text[i - 1], word)) {
+      end();
+      out.push([]);
+    } else {
+      word = (word ?? '') + c;
+    }
   }
   end();
-  return [...out, ...nested].filter((w) => w.length);
+  return { found: [...out, ...nested].filter((w) => w.length), at: i };
+}
+
+/** Skips a heredoc's body and returns its last position. It is data, unless a shell on its line reads it. */
+function body(text, from, { dash, literal, tag, by }, out, nested) {
+  const lines = text.slice(from).split('\n');
+  const n = lines.findIndex((l) => (dash ? l.replace(/^\t+/, '') : l) === tag);
+  const inside = (n < 0 ? lines : lines.slice(0, n)).join('\n');
+  if (out.slice(by).some((words) => words.some((w) => SHELL.has(path.basename(w))))) nested.push(...commands(inside));
+  else if (!literal) nested.push(...commands(`: "${inside.replace(/"/g, '')}"`)); // $(…) in it still runs
+  return n < 0 ? text.length : from + lines.slice(0, n + 1).join('\n').length;
+}
+
+/** Does this unquoted character end a command? Not the & of 2>&1, and not a brace inside a word. */
+function separates(c, before, word) {
+  if (c === '&') return !/[<>]/.test(before ?? '');
+  if (c === '{' || c === '}') return word === null;
+  return c === ';' || c === '|' || c === ')';
 }
 
 // words that run the command after them, some with options and values of their own
 const LEAD = new Set(['command', 'builtin', 'exec', 'env', 'sudo', 'doas', 'nohup', 'time', 'nice', 'timeout', 'gtimeout', 'stdbuf', 'setsid', 'caffeinate', 'xargs', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!']);
-const WATCHED = new Set(['git', 'gh', 'sh', 'bash', 'zsh', 'eval']);
+const WATCHED = new Set(['git', 'gh', 'eval', ...SHELL]);
 
 function push(args) {
   const refs = [];
@@ -67,45 +120,93 @@ function push(args) {
 function check(words) {
   let i = 0;
   while (/^\w+=/.test(words[i] ?? '')) i++;
-  if (LEAD.has(path.basename(words[i] ?? ''))) i = words.findIndex((w) => WATCHED.has(path.basename(w)));
-  if (i < 0) return;
-  const name = path.basename(words[i] ?? '');
-  let args = words.slice(i + 1);
-  if (['sh', 'bash', 'zsh'].includes(name)) {
-    const c = args.findIndex((a) => /^-[a-z]*c$/.test(a) || a === '<<<');
-    return c < 0 ? undefined : bash(args[c + 1] ?? '');
+  // after such a word, anything that could be the command is looked at
+  const at = LEAD.has(path.basename(words[i] ?? '')) ? words.keys() : [i];
+  for (const n of at) {
+    const why = WATCHED.has(path.basename(words[n] ?? '')) && command(path.basename(words[n]), words.slice(n + 1));
+    if (why) return why;
   }
-  if (name === 'eval') return bash(args.join(' '));
-  if (name === 'git') {
-    while (args[0]?.startsWith('-')) args = args.slice(['-C', '-c', '--git-dir', '--work-tree', '--namespace'].includes(args[0]) ? 2 : 1);
-    return args[0] === 'push' ? push(args.slice(1)) : undefined;
+}
+
+function command(name, all) {
+  if (name === 'eval') return bash(all.join(' '));
+  if (name !== 'git' && name !== 'gh') {
+    const c = all.findIndex((a) => /^-[a-z]*c$/.test(a) || a === '<<<');
+    return c < 0 ? undefined : bash(all[c + 1] ?? '');
   }
-  if (name !== 'gh') return;
-  const merge = 'only the user merges';
-  if (args[0] === 'api') return api(args.slice(1)) ? 'gh api may only read, and answer comments: only the user merges, and branches change through git push' : undefined;
-  const at = args.indexOf('pr');
-  if (at < 0) return;
-  args = args.slice(at + 1).filter((a, n, all) => !['-R', '--repo'].includes(a) && !['-R', '--repo'].includes(all[n - 1]));
-  if (args[0] === 'merge') return merge;
-  const draft = args.some((a) => a === '--draft' || a === '-d' || a === '--draft=true');
-  if (!(['create', 'new'].includes(args[0]) && !draft) && !(args[0] === 'ready' && !args.includes('--undo'))) return;
+  const args = all.filter((a, n) => !REDIRECT.test(a) && !/^\d*[<>]+$/.test(all[n - 1] ?? ''));
+  if (name === 'gh') return gh(args);
+  if (args.some((a) => /^alias\./i.test(a))) return 'no git aliases here: they hide what a command does';
+  const [verb, ...rest] = afterOptions(args, ['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
+  return verb === 'push' ? push(rest) : undefined;
+}
+
+const REDIRECT = /^\d*[<>]/;
+const afterOptions = (args, withValue) => {
+  let i = 0;
+  while (args[i]?.startsWith('-')) i += withValue.includes(args[i]) ? 2 : 1;
+  return args.slice(i);
+};
+
+// The options of the gh commands that matter, as short:long. A command with any other option is refused, because its words
+// could then mean something else than they seem to.
+const OPTIONS = {
+  api: { value: 'X:method f:raw-field F:field H:header q:jq t:template p:preview input cache hostname', flag: 'i:include paginate slurp silent verbose' },
+  create: { value: 'R:repo a:assignee B:base b:body F:body-file H:head l:label m:milestone p:project T:template r:reviewer t:title recover', flag: 'd:draft e:editor f:fill w:web fill-first fill-verbose no-maintainer-edit dry-run' },
+  ready: { value: 'R:repo', flag: 'undo' },
+};
+
+/** The words of a gh command: { get(long name) → all its values, rest }, or null when one isn't known. */
+function read({ value, flag }, args) {
+  const names = (list) => new Map(list.split(' ').flatMap((o) => { const [short, long = short] = o.split(':'); return [[`--${long}`, long], ...(long === short ? [] : [[`-${short}`, long]])]; }));
+  const values = names(value), flags = names(flag);
+  const found = [], rest = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (!a.startsWith('-') || a === '-') { rest.push(a); continue; }
+    if (flags.has(a)) { found.push([flags.get(a), true]); continue; }
+    const [, name, attached] = a.match(/^(--[^=]+)(?:=([^]*))?$/) ?? a.match(/^(-[a-zA-Z])(?:=?([^]+))?$/) ?? [];
+    if (!values.has(name)) return null;
+    found.push([values.get(name), attached ?? args[++i] ?? '']);
+  }
+  return { get: (name) => found.filter(([n]) => n === name).map(([, v]) => v), rest };
+}
+
+function gh(args) {
+  const [topic, ...more] = afterOptions(args, ['-R', '--repo']);
+  if (topic === 'api') return api(more);
+  if (topic !== 'pr') return;
+  let [verb, ...rest] = afterOptions(more, ['-R', '--repo']);
+  if (verb === 'new') verb = 'create';
+  if (verb === 'merge') return 'only the user merges';
+  if (verb !== 'create' && verb !== 'ready') return;
+  const o = read(OPTIONS[verb], rest);
+  if (!o) return `write gh pr ${verb} with its usual options, each on its own, so that this check can read it`;
+  if (o.get(verb === 'create' ? 'draft' : 'undo').length) return;
   // the check is for one phase, so the command has to say which: with --head, or as the argument of `ready`
-  const h = args.findIndex((a) => /^(--head(=|$)|-H)/.test(a));
-  const head = args[0] === 'ready' ? args.slice(1).find((a) => !a.startsWith('-')) : h < 0 ? '' : args[h].replace(/^(--head|-H)=?/, '') || args[h + 1];
-  if (!own(head ?? '')) return `name the branch: gh pr ${args[0]} ${args[0] === 'ready' ? '' : '--head '}${marker.branch}-<phase>`;
+  const heads = verb === 'create' ? o.get('head') : o.rest;
+  if (heads.length !== 1 || !own(heads[0])) return `name the branch: gh pr ${verb} ${verb === 'create' ? '--head ' : ''}${marker.branch}-<phase>`;
   const script = path.join(import.meta.dirname, '../skills/build/scripts/check.sh');
-  const r = spawnSync('bash', [script, head.slice(marker.branch.length + 1)], { cwd: feature, encoding: 'utf8', timeout: 50_000 });
+  const r = spawnSync('bash', [script, heads[0].slice(marker.branch.length + 1)], { cwd: feature, encoding: 'utf8', timeout: 50_000 });
   if (r.status !== 0) return `no pull request without a passed check, except with --draft. check.sh says:\n${r.stdout ?? ''}${r.stderr ?? ''}`;
 }
 
-/** Does this `gh api` call write anything but an answer to a review? */
+/** `gh api` may read, and add a comment to an issue or pull request. */
 function api(args) {
-  const m = args.findIndex((a) => /^(-X|--method)/.test(a));
-  const method = m < 0 ? '' : (args[m].replace(/^(-X|--method)=?/, '') || args[m + 1] || '').toUpperCase();
-  const all = args.join(' ');
-  if (args.some((a) => /^\/?graphql$/.test(a))) return /(^|\s)--input|=@|\$/.test(all.replace(/\$\w+\s*:|:\s*\$\w+/g, '')) || (/\bmutation\b/.test(all) && !/resolveReviewThread|addPullRequestReviewThreadReply|addComment\b/.test(all)) || /merge|Ref\b|enqueue/i.test(all.replace(/mergeable\w*|mergeState\w*|mergedAt|merged\b|(base|head)Ref\w*/g, ''));
-  const writes = method ? method !== 'GET' : args.some((a) => /^(-f|-F|--field|--raw-field|--input)/.test(a));
-  return writes && !args.some((a) => /\/(comments|replies|reactions)(\/\d+)?(\/(replies|reactions))?$/.test(a));
+  const no = 'gh api may only read, and add comments: only the user merges, and branches change through git push';
+  const o = read(OPTIONS.api, args);
+  if (!o || o.rest.length > 1) return no;
+  const [endpoint = ''] = o.rest;
+  const fields = [...o.get('field'), ...o.get('raw-field')];
+  const methods = o.get('method').map((m) => m.toUpperCase());
+  if (/^\/?graphql$/.test(endpoint)) {
+    const queries = fields.filter((f) => f.startsWith('query=')).map((f) => f.slice(6).trim());
+    const reads = queries.length === 1 && /^(query\b|\{)/.test(queries[0]) && !/\bmutation\b|\$\(/.test(queries[0]) && !o.get('input').length;
+    return reads ? undefined : no;
+  }
+  if (methods.length ? methods.every((m) => m === 'GET') : !fields.length && !o.get('input').length) return;
+  const comments = /^\/?repos\/[\w.{}-]+\/[\w.{}-]+\/(issues\/\d+\/comments|pulls\/\d+\/comments(\/\d+\/replies)?)$/;
+  return methods.every((m) => m === 'POST') && comments.test(endpoint) ? undefined : no;
 }
 
 const bash = (line) => { for (const words of commands(line)) { const why = check(words); if (why) return why; } };

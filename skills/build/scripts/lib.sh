@@ -31,6 +31,8 @@ phase_text() { # the lines of one phase of the plan
 }
 phase_count() { awk '/^#### Phase /{ n++ } END { print n + 0 }' "$PLAN"; }
 
+need_phase() { [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] && [ "$1" -le "$(phase_count)" ] || die "which phase? The plan has $(phase_count)"; }
+
 # The home repo is part of every phase, because the plan and the QA report change there.
 phase_repos() {
   { echo "$HOME_NAME"; phase_text "$1" | sed -nE 's/^- \[.\] T[0-9]+ .*\| *repo: *([^ |]+).*/\1/p'; } | awk '!seen[$0]++'
@@ -41,9 +43,19 @@ own_phases() { # the phases that have a branch in this repo, lowest first
   git -C "$1" for-each-ref --format='%(refname:short)' refs/heads | sed -nE "s|^$PREFIX-([0-9]+)\$|\1|p" | sort -n
 }
 conf() { git -C "$1" config --get "branch.$2.tightloop-$3" || true; }
+fork_of() { # repo-name dir branch: the commit the branch starts from
+  local f
+  f="$(conf "$2" "$3" fork)"
+  echo "${f:-$(git -C "$2" merge-base "$(base_of "$1")" "$3")}"
+}
 set_conf() { git -C "$1" config "branch.$2.tightloop-$3" "$4"; }
 
 adr_numbers() { # repo-dir ref: the numbers taken in docs/adr
   git -C "$1" ls-tree --name-only "$2" docs/adr/ 2>/dev/null | sed -nE 's|^docs/adr/([0-9]{4})-.*\.md$|\1|p'
+}
+next_adr() { # the number after the highest one on stdin
+  local n
+  n="$({ cat; echo 0000; } | sort -n | tail -1)"
+  printf '%04d' $((10#$n + 1))
 }
 adr_phase() { sed -nE 's/^- Phase: *([0-9]+).*/\1/p' "$1" | head -1; }
