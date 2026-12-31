@@ -50,6 +50,8 @@ test('pushes: only the feature\'s own branches, by name, never by force', (t) =>
     'echo main | xargs -n 1 git push origin', 'bash <<EOF\ngit push origin main\nEOF', "sh -s <<'EOF'\ngit push origin main\nEOF", 'cat <<EOF | bash\ngit push origin main\nEOF',
     'echo "use <<EOF"\ngit push origin main\necho EOF', "cat <<'EOF'\nsay EOF\nEOF\ngit push origin main", '(cd solo; (git push origin main))', 'echo $(echo ")"; git push origin main)', "cat <<-'EOF'\n\tx\n\tEOF\ngit push origin main",
     "cat <<'E O'\nx\nE O\ngit push origin main", "cat <<E'O'F\nx\nEOF\ngit push origin main", 'echo $((1<<2))\ngit push origin main', 'git --config-env=alias.p=P p origin main', 'GIT_CONFIG_COUNT=1 git p',
+    '((x=1<<EOF))\ngit push origin main\nEOF', 'echo $((1<<EOF))\ngit push origin main\nEOF', 'git --config-env user.name=HOME push origin main', 'git -c include.path=/tmp/c p origin main',
+    "bash -c $'x\\ngit push origin main'", "$'\\x67it' push origin main", 'bash -c -o errexit "git push origin main"', 'bash -Cc "git push origin main"', '<<< x git push origin main', '<<< "git push origin main" bash', '{fd}>out git push origin main',
     'env A=git git push origin main', 'time bash -c true git push origin main', 'git -c alias.p=push p origin main',
     'cat <<EOF\n$(git push origin main)\nEOF', 'bash <<< "git push origin main"', "cat <<'A'\nx\nA\ngit push origin main",
     "git commit -m $'it\\'s done' && git push origin main", '>out.txt git push origin main', '2>&1 git push origin main', '2> out.txt git push origin main', 'git push origin main&>out.txt',

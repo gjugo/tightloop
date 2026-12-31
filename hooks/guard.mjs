@@ -23,15 +23,21 @@ function parse(text, start, until) {
     word = null;
   };
   const inner = (from) => {
+    // in (( )) a << is arithmetic, not a heredoc; it is rare enough to refuse
+    if (text[from] === '(' && text.slice(from).split('))')[0].includes('<<')) nested.push(['<<']);
     const r = parse(text, from, ')');
     nested.push(...r.found);
     return r.at;
   };
   for (; i < text.length; i++) {
     const c = text[i];
-    if (quote === "'" || quote === "$'") {
+    if (quote === "$'" && c === '\\') {
+      const [all, hex, octal, one = ''] = text.slice(i).match(/^\\(?:[xuU]([\da-fA-F]{1,8})|([0-7]{1,3})|([^]))/) ?? [c];
+      word += hex || octal ? String.fromCharCode(parseInt(hex ?? octal, hex ? 16 : 8)) : { n: '\n', r: '\r', t: '\t' }[one] ?? one;
+      i += all.length - 1;
+    } else if (quote === "'" || quote === "$'") {
       if (c === "'") quote = '';
-      else word += c === '\\' && quote === "$'" ? text[++i] ?? '' : c;
+      else word += c;
     } else if (c === '\\') {
       word = (word ?? '') + (text[++i] ?? '');
     } else if (c === '$' && text[i + 1] === '(') {
@@ -67,7 +73,7 @@ function parse(text, start, until) {
       end();
       i += all.length - 1;
     } else if (c === '<' || c === '>') {
-      if (/^\d+$/.test(word ?? '')) word = null; // the 2 of 2>
+      if (/^(\d+|\w+\})$/.test(word ?? '')) word = null; // the 2 of 2>, the {fd} of {fd}>
       end();
       while (/[<>&|]/.test(text[i + 1] ?? '')) i++;
       target = true;
@@ -138,8 +144,9 @@ function push(args) {
 }
 
 function check(words) {
-  if (words[0] === '<<') return 'write the end word of a heredoc as one plain word, so that this check can read it';
+  if (words[0] === '<<') return 'write a heredoc with one plain end word, and no << in arithmetic, so that this check can read it';
   if (words.some((w) => /^GIT_CONFIG\w*=/.test(w))) return 'no git configuration through the environment: it can hide what a command does';
+  if (words[0] === '<<<') words = [...words.slice(2), ...words.slice(0, 2)];
   let i = 0;
   while (/^\w+=/.test(words[i] ?? '')) i++;
   // after such a word, anything that could be the command is looked at
@@ -153,12 +160,13 @@ function check(words) {
 function command(name, all) {
   if (name === 'eval') return bash(all.join(' '));
   if (name !== 'git' && name !== 'gh') {
-    const c = all.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a) || a === '<<<');
-    return c < 0 ? undefined : bash(all.slice(c + 1).find((a) => !/^[-+]/.test(a)) ?? '');
+    const c = all.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a) || a === '<<<');
+    // options can stand in between, some with a value, so every word is read as if it were the command
+    return c < 0 ? undefined : all.slice(c + 1).map(bash).find(Boolean);
   }
   const args = all.filter((a, n) => a !== '<<<' && all[n - 1] !== '<<<');
   if (name === 'gh') return gh(args);
-  if (args.some((a) => /^(--config-env=)?alias\./i.test(a))) return 'no git aliases here: they hide what a command does';
+  if (args.some((a) => /^--config-env(=|$)|^(alias|include|includeif)\./i.test(a))) return 'no git aliases or included configuration here: they hide what a command does';
   const [verb, ...rest] = afterOptions(args, ['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
   return verb === 'push' ? push(rest) : undefined;
 }
