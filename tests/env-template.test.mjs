@@ -42,6 +42,9 @@ test('up copies the dev database, sets ports, and can run twice', (t) => {
   assert.equal(w.up().code, 0);
   const vars = read(w.dir, '.env.local');
   assert.match(vars, /^KEEP=1$/m);
+  fs.rmSync(path.join(w.dir, '.env.local'));
+  w.up();
+  assert.equal(fs.statSync(path.join(w.dir, '.env.local')).mode & 0o777, 0o600);
   assert.deepEqual(vars.match(/^PORT=.*$/gm), ['PORT=3200']);
 });
 

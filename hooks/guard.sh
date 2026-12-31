@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs before every tool call of every session, so it only looks for the marker that worktree.sh writes. Without one it
+# is done, and needs neither node nor jq. With one, guard.mjs decides.
+for start in "${CLAUDE_PROJECT_DIR:-$PWD}" "$PWD"; do
+  dir="$start"
+  while [ -n "$dir" ]; do
+    if [ -f "$dir/.tightloop.json" ]; then
+      command -v node >/dev/null || { echo "tightloop's guard needs node, which is not installed" >&2; exit 2; }
+      exec node "$(dirname "$0")/guard.mjs" "$dir"
+    fi
+    dir="${dir%/*}"
+  done
+done
+exit 0

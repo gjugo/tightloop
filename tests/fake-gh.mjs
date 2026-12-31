@@ -20,6 +20,14 @@ if (args[0] === 'pr' && args[1] === 'list') {
 } else if (args[0] === 'pr' && args[1] === 'edit') {
   mine.find((p) => String(p.number) === args[2]).baseRefName = flag('--base');
   fs.writeFileSync(file, JSON.stringify(all));
+} else if (args[0] === 'pr' && args[1] === 'create') {
+  const head = flag('--head') ?? execFileSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).trim();
+  const from = flag('--body-file');
+  const body = from ? fs.readFileSync(from === '-' ? 0 : from, 'utf8') : flag('--body');
+  const number = mine.length + 1;
+  const pr = { repo, number, title: flag('--title'), body, headRefName: head, baseRefName: flag('--base') ?? 'main', state: 'OPEN', url: `https://github.invalid/${repo}/pull/${number}` };
+  fs.writeFileSync(file, JSON.stringify([...all, pr]));
+  console.log(pr.url);
 } else {
   console.error(`fake gh: ${args.join(' ')}`);
   process.exit(1);

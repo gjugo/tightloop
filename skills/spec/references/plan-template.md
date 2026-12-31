@@ -90,6 +90,9 @@ What could break, what needs care in review, and what this does not do.
 **ADRs line**
 - `ADRs: <slug> (new), NNNN (amended), NNNN (superseded)`, or `ADRs: none, nothing in the architecture changes`.
 
+**Changelog line**
+- Only for a repo that has no `CHANGELOG.md` to write by hand: `Changelog: <repo> uses changesets`, under Decisions.
+
 **Diagrams**
 - Mermaid with real names and at most about 15 nodes. Put labels in quotes. Overview: `flowchart`. Request flow:
   `sequenceDiagram`. States: `stateDiagram-v2`.

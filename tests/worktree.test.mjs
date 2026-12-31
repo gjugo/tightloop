@@ -133,11 +133,35 @@ test('nothing is removed when the databases cannot be dropped', (t) => {
 
 test('local env files are copied, those of production and staging are not', (t) => {
   const w = shop(t);
-  for (const f of ['.env', '.env.production', '.env.staging.local', 'app/.env.test', 'node_modules/x/.env']) write(path.join(w.ui, f), 'A=1\n');
+  const files = ['.env', '.env.Production', '.env.staging.local', 'app/.env.test', 'deploy/production/.env', 'node_modules/x/.env'];
+  for (const f of files) write(path.join(w.ui, f), 'A=1\n');
+  fs.chmodSync(path.join(w.ui, '.env'), 0o600);
   w.add();
   const { out } = w.wt('create', ID);
-  const got = ['.env', '.env.production', '.env.staging.local', 'app/.env.test', 'node_modules/x/.env'].filter((f) => has(out, 'ui', f));
-  assert.deepEqual(got, ['.env', 'app/.env.test']);
+  assert.deepEqual(files.filter((f) => has(out, 'ui', f)), ['.env', 'app/.env.test']);
+  assert.equal(fs.statSync(path.join(out, 'ui/.env')).mode & 0o777, 0o600);
+});
+
+test('an env file that only the checkout ignores is not copied, or it could be committed', (t) => {
+  const w = shop(t);
+  write(path.join(w.ui, '.git/info/exclude'), '');
+  write(path.join(w.ui, '.gitignore'), '.env*\n');
+  w.git(w.ui, 'rm', '-q', '--cached', '.gitignore');
+  w.git(w.ui, 'commit', '-qm', 'the branch ignores nothing');
+  w.git(w.ui, 'push', '-q');
+  write(path.join(w.ui, '.env'), 'A=1\n');
+  w.add();
+  const r = w.wt('create', ID);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.err, /git doesn't ignore it on this branch: .env/);
+  assert.ok(!has(r.out, 'ui/.env'));
+});
+
+test('a base in tightloop.json that git would read as an option is refused', (t) => {
+  const w = shop(t);
+  write(path.join(w.api, 'tightloop.json'), CONFIG.replace('"base":"main"}]', '"base":"--upload-pack=touch x"}]'));
+  w.add();
+  assert.match(w.wt('create', ID).err, /is no branch name/);
 });
 
 test('one repo without tightloop.json or environment script; a new script comes along as its own commit', (t) => {

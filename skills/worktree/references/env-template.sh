@@ -27,9 +27,9 @@ pg() { local c="$1"; shift; "$c" -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" "$@";
 exists() { [ "$(echo "select 1 from pg_database where datname = '$1'" | pg psql -d postgres -tA)" = 1 ]; }
 
 set_var() { # file key value: replace or add one line
-  touch "$1"
-  { grep -v "^$2=" "$1" || true; echo "$2=$3"; } >"$1.tmp"
-  mv "$1.tmp" "$1"
+  local rest=""
+  [ -f "$1" ] && rest="$(grep -v "^$2=" "$1" || true)"
+  (umask 077 && printf '%s\n' ${rest:+"$rest"} "$2=$3" >"$1") # a new file is private, an existing one keeps its mode
 }
 
 case "${1:-}" in

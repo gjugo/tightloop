@@ -37,8 +37,25 @@ The format and its rules are in [`plan-template.md`](../skills/spec/references/p
 - Frontmatter: `id`, `type` (`feature`, `bug`), `status`, `size` (`S`, `M`, `L`).
 - Phases only under `### Phases`, each `#### Phase N: title`. A heading of level 1 to 3 ends the section. At most 12.
 - `Depends on:` in each phase. Every number on the line is a phase. Without the line, a phase depends on the one before.
-- Criteria: `- AC1 [ui] text`, where the tag is `ui`, `api` or `test`.
+- Criteria: `- AC1 [ui] text`, where the tag is `ui`, `api` or `test`. A criterion can go on over several lines.
+- The whole Acceptance criteria section is frozen by approval.
 - Tasks: `- [ ] T1 Title | repo: … | needs: … | files: … | model: …`, with `[ ]`, `[~]` or `[x]`.
+
+### Feature folder
+
+`worktree.sh` writes `.tightloop.json` in the feature folder: `id`, `branch` (the prefix), `slot`, `portOffset`, `home`, and
+`repos` with `name`, `path`, `source`, `base`, `env` and `firstPhase`. The guard hook is active wherever it finds this file.
+
+- Branches are `<branch>-<phase>`, also when there is only one phase: `feat/saved-filters-1`, or `fix/…` for a bug.
+- The home repo is part of every phase, because the plan and `qa.md` change there.
+- `refs/tightloop/<slug>` in the home repo is the commit with the approved plan. It survives rebases and squash merges.
+- What a branch stands on is in the repo's git config: `branch.<name>.tightloop-parent` and `tightloop-fork`.
+
+### `qa.md`
+
+Read by `check.sh`: the last `## Round <n>, phase <p>` of a phase, with `- Verdict: pass` or `fail`, and `- Code:` with
+`<repo>@<commit>` for every repo. A pass holds until something other than `docs/work/`, `docs/adr/` or a `CHANGELOG.md`
+changes.
 
 ### Status
 
@@ -68,7 +85,7 @@ stateDiagram-v2
 ## `--managed`
 
 For an orchestrator that runs the loop itself. Each skill does one step, writes its files and ends with a report. It
-never asks the user. **Not implemented yet.**
+never asks the user. Each skill's `references/managed.md` says what the prompt must give it.
 
 | | Standalone | `--managed` |
 |---|---|---|
@@ -88,6 +105,8 @@ The report is the last `json` code block of the final message.
 | `build` | `prs`, `mergeOrder`, `summary`, `assumptions`, `decisions`, `review` (`check`, `result`), `done` |
 | `qa` | `verdict`, `summary`, `acceptance` (`criterion`, `met`, `how`), `checks`, `commands`, `problems` (`repo`, `what`, `fix`), `screenshots`, `security` |
 
+- The method files can also be read directly: point a fresh session at `skills/qa/SKILL.md` and its `references/`. That
+  avoids a second context when the session is already a fresh one.
 - `spec` changes nothing in the repos: plan, mockups and ADR drafts go in the given folder. HTML mockups are also
   rendered to PNG, for orchestrators that attach only images.
 - `recommended` is the index of an option, or `null`.

@@ -11,13 +11,17 @@ conversation builds from it, and an independent tester checks the result against
 
 You write only inside `docs/work/<id>/`. Don't change code, commit, or create branches.
 
+With `--managed` in the arguments, read `references/managed.md` in this skill's folder first; it replaces the parts about
+questions, files and approval.
+
 ## 1. Start
 
 - **New request:** the id is today's date and a short slug, `2026-12-31-saved-filters`. Work in the home repo: the one
   the session is in, or the one with `tightloop.json`.
 - **Existing id:** read `docs/work/<id>/plan.md` and continue from its status. A `draft` goes on where it stopped. For
-  an `approved` plan, change only what the user asks for, set it back to `draft`, and get approval again. If it is
-  already `building` or later, tell the user that a build has started from it, and ask before changing anything.
+  an `approved` plan, change only what the user asks for, set it back to `draft`, and get approval again. If it
+  isn't in this checkout, it has moved to its feature folder (the `worktree` skill's `list` shows it). Change it there,
+  after telling the user what is already built, and run that skill's `approve` once they approve again.
 - Don't read plans of other features with status `done` unless the user asks.
 
 Read the project's `AGENTS.md` or `CLAUDE.md`. If there is a `docs/adr/`, list the title and status of every record,
@@ -77,7 +81,8 @@ Write an ADR draft when there was a real alternative **and** the choice is hard 
 feature: a new dependency or service, where data lives, an auth model, an API contract between repos.
 
 Use `references/adr-template.md` in this skill's folder. Save it as `docs/work/<id>/adr/<slug>.md`, status `proposed`,
-without a number: parallel features would take the same one, so the build numbers it just before the PR.
+without a number: parallel features would take the same one, so the build numbers it just before the PR. Its `Phase` is
+the one that puts the decision into the code.
 
 The plan always has an `ADRs:` line under Decisions, also when there are none.
 
@@ -98,6 +103,6 @@ From now on the acceptance criteria are frozen: only the user changes them.
 
 ## 7. Next step
 
-Tell the user the plan is ready and give its id. Offer to create the worktree with the `worktree` skill, if it is
-installed. The build then runs in a fresh session there, so this conversation isn't carried along. Don't start
-building in this session.
+Tell the user the plan is ready and give its id. Offer to create its folder with the `worktree` skill. The build then
+runs in a fresh session there with the `build` skill, so this conversation isn't carried along. Don't start building in
+this session.

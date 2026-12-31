@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { ID, PLAN, ROOT, WORKTREE, world, write } from '../tests/helpers.mjs';
+
+function setup(t) {
+  const w = world(t);
+  const solo = w.repo('solo');
+  write(path.join(solo, 'docs/work', ID, 'plan.md'), PLAN.replace(/repo: (api|ui)/g, 'repo: solo'));
+  const folder = w.run(solo, 'bash', WORKTREE, 'create', ID).out;
+  const call = (tool_name, tool_input, { dir = folder, cwd = dir, env = {} } = {}) => {
+    const r = spawnSync('/bin/sh', [path.join(ROOT, 'hooks/guard.sh')], { cwd, encoding: 'utf8', input: JSON.stringify({ cwd, tool_name, tool_input }), env: { ...w.env, CLAUDE_PROJECT_DIR: dir, ...env } });
+    return { ...r, why: r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : r.status ? `failed: ${r.stderr}` : '' };
+  };
+  const bash = (command, o) => call('Bash', { command }, o).why;
+  return { ...w, solo, folder, call, bash };
+}
+
+test('pushes: only the feature\'s own branches, by name, never by force', (t) => {
+  const { bash } = setup(t);
+  for (const c of [
+    'git push origin feat/saved-filters-1',
+    'git push -u origin feat/saved-filters-12 2>&1 | tail -3',
+    'cd solo && git -C . push --force-with-lease origin HEAD:refs/heads/feat/saved-filters-2',
+    'git commit -m "never git push origin main; gh pr merge"',
+    'echo "git push origin main"',
+    'git log --oneline # git push origin main',
+    "cat > notes.md <<'EOF'\ngit push origin main\nEOF",
+    'git stash push -m x',
+    'git status',
+  ]) assert.equal(bash(c), '', c);
+  for (const c of [
+    'git push', 'git push origin', 'git push origin main', 'git push origin HEAD', 'git push origin HEAD:main',
+    'git push origin feat/saved-filters', 'git push origin feat/saved-filters-1x', 'git push origin feat/other-1',
+    'git push origin feat/saved-filters-1 main', 'git push origin :feat/saved-filters-1', 'git push origin --delete feat/saved-filters-1',
+    'git push --force origin feat/saved-filters-1', 'git push -uf origin feat/saved-filters-1', 'git push origin +feat/saved-filters-1',
+    'git push --all origin', 'git push --mirror origin', 'git push origin "$BRANCH"',
+    'npm test && git push origin main', 'npm test; git push origin main', '(git push origin main)', 'if true; then git push origin main; fi',
+    'x=$(git push origin main)', 'echo "`git push origin main`"', 'bash -c "git push origin main"', 'eval "git push origin main"',
+    'GIT_TRACE=1 git push origin main', 'env A=1 git push origin main', '/usr/bin/git push origin main', 'git -c a.b=c -C solo push origin main',
+    'git \\\n push origin main', '"git" push origin ma"in"', 'cat <<EOF\nhi\nEOF\ngit push origin main', 'git push origin main &',
+  ]) assert.match(bash(c), /^tightloop: /, c);
+});
+
+test('merging is the user\'s', (t) => {
+  const { bash } = setup(t);
+  for (const c of ['gh pr merge 1', 'gh pr merge --auto --squash', 'gh -R a/b pr merge 1', 'cd solo && gh pr merge', 'gh api -X PUT repos/a/b/pulls/1/merge', 'gh api repos/a/b/merges -f base=main', "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'"]) assert.match(bash(c), /only the user merges/, c);
+  for (const c of ['gh pr view 1 --json mergeable', 'gh pr list --state merged', 'gh api repos/a/b/pulls/1', 'gh run list']) assert.equal(bash(c), '', c);
+});
+
+test('a pull request needs a passed check, a draft does not', (t) => {
+  const { bash } = setup(t);
+  for (const c of ['gh pr create --title x --body y', 'gh pr create --head feat/saved-filters-1', 'gh pr new', 'gh pr ready 1']) assert.match(bash(c), /check.sh says:[\s\S]*not done: T1/, c);
+  for (const c of ['gh pr create --draft --title x', 'gh pr create -d', 'gh pr ready 1 --undo', 'gh pr edit 1 --base main']) assert.equal(bash(c), '', c);
+});
+
+test('a pull request goes through once the check passes', (t) => {
+  const { folder, git, bash } = setup(t);
+  const at = path.join(folder, 'solo');
+  const work = path.join(at, 'docs/work', ID);
+  write(path.join(work, 'plan.md'), fs.readFileSync(path.join(work, 'plan.md'), 'utf8').replace('- [ ] T1', '- [x] T1'));
+  write(path.join(work, 'qa.md'), `## Round 1, phase 1\n- Verdict: pass\n- Code: solo@${git(at, 'rev-parse', 'HEAD')}\n`);
+  git(at, 'add', '-A');
+  git(at, 'commit', '-qm', 'done');
+  assert.equal(bash('gh pr create --head feat/saved-filters-1 --title x'), '');
+  assert.match(bash('gh pr create --head=feat/saved-filters-2 --title x'), /check.sh says/);
+});
+
+test('edits stay in the feature folder or in temporary folders', (t) => {
+  // the test's own folder is a temporary one, so the guard gets another idea of where those are
+  const { folder, solo, dir, call } = setup(t);
+  const env = { TMPDIR: path.join(dir, 'tmp') };
+  fs.mkdirSync(env.TMPDIR);
+  fs.symlinkSync(solo, path.join(folder, 'link'));
+  const why = (tool, file) => call(tool, { [tool === 'NotebookEdit' ? 'notebook_path' : 'file_path']: file }, { env }).why;
+  for (const f of ['solo/src/new/a.ts', 'AGENTS.md']) assert.equal(why('Write', path.join(folder, f)), '', f);
+  assert.equal(why('Write', path.join(env.TMPDIR, 'x')), '');
+  assert.equal(why('Write', '/tmp/x'), '');
+  // the user's checkout stays off limits even when temporary folders would allow it
+  for (const f of [path.join(solo, 'README.md'), path.join(folder, 'link/README.md')]) {
+    assert.match(why('Write', f), /user's own checkout/, f);
+    assert.match(call('Write', { file_path: f }, { env: { TMPDIR: dir } }).why, /user's own checkout/, f);
+  }
+  for (const f of [path.join(folder, '../other/x'), `${folder}-2/x`, '/etc/hosts']) {
+    for (const tool of ['Write', 'Edit', 'NotebookEdit']) assert.match(why(tool, f), /outside this feature's folder/, `${tool} ${f}`);
+  }
+  assert.match(why('Edit', path.join(folder, '.tightloop.json')), /marker file/);
+});
+
+test('outside a feature folder it does nothing, and needs no node', (t) => {
+  const { solo, call, bash } = setup(t);
+  assert.equal(bash('git push --force origin main', { dir: solo }), '');
+  const r = call('Bash', { command: 'git push' }, { dir: solo, env: { PATH: '/nowhere' } });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+});
+
+test('it stays active when the session moved somewhere else, and blocks when it cannot decide', (t) => {
+  const { solo, folder, call, bash } = setup(t);
+  assert.match(bash('git push origin main', { cwd: solo }), /only its own branches/);
+  assert.match(bash('git push origin main', { dir: solo, cwd: path.join(folder, 'solo') }), /only its own branches/);
+  assert.equal(call('Bash', {}, { env: { PATH: '/nowhere' } }).status, 2);
+  const broken = spawnSync('/bin/sh', [path.join(ROOT, 'hooks/guard.sh')], { cwd: folder, input: 'not json', env: { ...process.env, CLAUDE_PROJECT_DIR: folder } });
+  assert.notEqual(broken.status, 0); // onFailure: "block" in hooks.json does the rest
+});

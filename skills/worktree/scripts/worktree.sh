@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One isolated folder per feature: a git worktree of every repo it touches, its own ports and its own databases.
-# Needs git and jq. Works with bash 3.2.
+# Needs git and jq. Works with Bash 3.2.
 set -euo pipefail
 
 MARKER=.tightloop.json
@@ -67,19 +67,18 @@ run_env() { # up|down folder repo-name; prints what the script prints
     TIGHTLOOP_DB_PREFIX="tl${slot}_" TIGHTLOOP_FEATURE="$2" TIGHTLOOP_SOURCE="$src" bash "$env" "$1")
 }
 
-copy_local_files() { # source target: ignored .env files, never those of production or staging
+copy_local_files() { # source target: ignored .env files, never those of production or staging, wherever they are
   local f
   (cd "$1" && git ls-files --others --ignored --exclude-standard --directory) | while IFS= read -r f; do
-    case "$(basename "$f")" in
-      *prod* | *PROD* | *stag* | *STAG*) case "$f" in *.env*) note "not copied: $f" ;; esac ;;
-      .env | .env.* | .envrc)
-        [ -f "$1/$f" ] || continue
-        [ -e "$2/$f" ] && continue
-        mkdir -p "$2/$(dirname "$f")"
-        cp "$1/$f" "$2/$f"
-        note "copied $f"
-        ;;
-    esac
+    case "$(basename "$f" | tr '[:upper:]' '[:lower:]')" in .env | .env.* | .envrc) ;; *) continue ;; esac
+    [ -f "$1/$f" ] || continue
+    [ -e "$2/$f" ] && continue
+    case "$(echo "$f" | tr '[:upper:]' '[:lower:]')" in *prod* | *stag*) note "not copied: $f"; continue ;; esac
+    # ignored in the user's checkout, but maybe not on this branch: then it could be committed
+    git -C "$2" check-ignore -q -- "$f" || { note "not copied, git doesn't ignore it on this branch: $f"; continue; }
+    mkdir -p "$2/$(dirname "$f")"
+    cp -p "$1/$f" "$2/$f"
+    note "copied $f"
   done
 }
 
@@ -105,6 +104,7 @@ create() {
       while IFS=$'\t' read -r r_name r_path r_base r_env; do
         r_path="$(real "$home/$r_path")" || die "tightloop.json: repo '$r_name' is not at that path"
         [ "$r_path" = "$home" ] && home_name="$r_name"
+        case "$r_base" in -*) false ;; *) git check-ref-format --branch "$r_base" >/dev/null 2>&1 ;; esac || die "tightloop.json: '$r_base' is no branch name"
         all="$all$r_name"$'\t'"$r_path"$'\t'"$r_base"$'\t'"$r_env"$'\n'
       done < <(jq -r '.repos[] | [.name, .path, (.base // "main"), (.env // "scripts/worktree-env.sh")] | @tsv' "$config")
     fi
@@ -153,7 +153,7 @@ create() {
     branch="$prefix-$first"
     if [ ! -e "$path/.git" ]; then
       if git -C "$src" remote get-url origin >/dev/null 2>&1; then
-        git -C "$src" fetch -q origin "$base" || note "could not fetch $r; using what is there"
+        git -C "$src" fetch -q origin "refs/heads/$base" || note "could not fetch $r; using what is there"
       fi
       start="$base"
       git -C "$src" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null && start="origin/$base"

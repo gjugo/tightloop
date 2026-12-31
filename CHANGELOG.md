@@ -2,6 +2,17 @@
 
 One dated entry of 2–3 lines per pull request, newest first.
 
+## 2026-12-31: Also for Codex, OpenCode and orchestrators
+
+All four skills install in Codex and OpenCode, without the guard hook. `--managed` lets a program run the loop itself and
+read a JSON report; `docs/contract.md` describes it.
+
+## 2026-12-31: From an approved plan to pull requests
+
+`/tightloop:build` works through a plan's phases until their pull requests are open, and `/tightloop:qa` tests each phase
+independently. Phases are stacked, and restacked after a merge. A guard hook keeps the build on its own branches and in its
+own folder; it needs `node` (ADR 0004, 0006).
+
 ## 2026-12-31: Every feature gets its own folder
 
 `/tightloop:worktree` makes a folder with a worktree of every repo a plan touches, its own ports and its own databases,

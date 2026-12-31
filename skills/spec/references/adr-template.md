@@ -7,6 +7,7 @@ Copy the block below to `docs/work/<id>/adr/<slug>.md`. The rules after it are n
 
 - Date: YYYY-MM-DD
 - Status: proposed
+- Phase: 1
 
 ## Context
 
@@ -34,6 +35,7 @@ What gets easier, what gets harder?
   `accepted, amends NNNN`.
 - An accepted record is never rewritten. A new one amends or replaces it, and only the old one's status line changes.
   Name that change in the draft's Decision, so the build can make it.
+- `Phase` is the phase whose pull request brings the record. The build removes the line.
 - The record belongs in the repo it governs. When it covers several repos, it goes in the home repo. If it isn't the
   home repo, add the line `- Repo: <name>` to the draft; the build removes it.
 - Half a page is enough. Write the alternatives you really considered.
