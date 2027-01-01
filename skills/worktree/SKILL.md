@@ -13,7 +13,7 @@ A script does the work: `scripts/worktree.sh` in this skill's folder. Run it by 
 | `create <id>` | the home repo | Makes the folder for an approved plan and prints its path. Run it again to continue after an error |
 | `env [repo path]` | anywhere | The names and hosts in a repo's local config files, without other values |
 | `list` | anywhere | Every feature with its status, branches, port offset and folder |
-| `remove <id>` | outside the folder | Drops the feature's databases, worktrees and pushed branches |
+| `remove <id>` | outside the folder | Drops the feature's databases, worktrees and pushed branches, then updates the user's checkouts |
 | `approve` | the feature folder | Commits a plan that the user changed and approved again |
 
 The folder is `<home repo>-features/<slug>/` next to the home repo. It holds a worktree of every repo the plan touches,
@@ -45,6 +45,9 @@ Then run `create`. If the environment script fails, read its message, fix the sc
 `remove` refuses when there are uncommitted changes or commits that were never pushed, and lists them. Show the user the
 list. Use `--force` only when they ask for it after seeing it: it discards uncommitted changes, and keeps branches with
 unpushed commits.
+
+Afterwards it prunes stale remote references and, where that is safe, brings the user's checkouts to the current base
+branch. Tell the user what the script says about each checkout, and don't switch or pull one it left alone.
 
 ## Next step
 

@@ -12,7 +12,7 @@ usage() {
 worktree.sh create <id>              isolated folder for an approved plan; run it again to continue after an error
 worktree.sh env [repo path]          names and hosts in a repo's local config files, no other values
 worktree.sh list                     every feature with its status, branches, port offset and folder
-worktree.sh remove <id> [--force]    drop databases, worktrees and pushed branches
+worktree.sh remove <id> [--force]    drop databases, worktrees and pushed branches, then update the checkouts
 worktree.sh approve [message]        inside a feature folder: commit a plan the user changed and approved again
 E
 }
@@ -341,15 +341,51 @@ own_branches() { # repo prefix: <prefix>-<number> only, so feature "x" never tou
   done
 }
 
-is_safe() { # repo branch: every commit is on a remote, or the pull request was merged from exactly this commit
+is_safe() { # repo branch: every commit is on a remote, or its pull request is merged
+  [ -z "$(git -C "$1" log -1 --format=%H "$2" --not --remotes)" ] || is_merged "$1" "$2"
+}
+
+is_merged() { # repo branch [base]: its pull request was merged from exactly this commit, into that base if one is given
   local oid
-  [ -z "$(git -C "$1" log -1 --format=%H "$2" --not --remotes)" ] && return 0
-  oid="$(cd "$1" && gh pr list --head "$2" --state merged --json headRefOid --jq '.[0].headRefOid' 2>/dev/null)" || return 1
+  oid="$(cd "$1" && gh pr list --head "$2" ${3:+--base "$3"} --state merged --json headRefOid --jq '.[0].headRefOid' 2>/dev/null)" || return 1
   [ -n "$oid" ] && [ "$oid" = "$(git -C "$1" rev-parse "$2")" ]
 }
 
+update_checkout() { # name checkout base env-script: bring a finished checkout to the base just fetched from origin.
+  # The checkout is the user's: when in doubt, leave it and say why. It never fails the removal.
+  local r="$1" src="$2" base="$3" env="$4" on f
+  on="$(git -C "$src" branch --show-current)"
+  [ -n "$on" ] || { note "$r: your checkout is on no branch, left as it is"; return 0; }
+  # untracked files don't count: git refuses to overwrite them
+  if [ -n "$(git -C "$src" status --porcelain --untracked-files=no)" ]; then
+    note "$r: your checkout has uncommitted changes, left on $on"
+    return 0
+  fi
+  if [ "$on" != "$base" ]; then
+    is_merged "$src" "$on" "$base" || { note "$r: your checkout stays on $on, no pull request found that merged its last commit into $base"; return 0; }
+    # a failing post-checkout hook makes git report an error after it has switched
+    git -C "$src" switch -q --no-overwrite-ignore "$base" || [ "$(git -C "$src" branch --show-current)" = "$base" ] ||
+      { note "$r: could not switch from $on to $base"; return 0; }
+    note "$r: switched your checkout from $on to $base; $on is merged and can be deleted"
+  fi
+  # create copied these from here while they were untracked. Now that they are merged, git would refuse to overwrite them;
+  # with the same content in the index it goes on
+  for f in tightloop.json "$env"; do
+    if [ -f "$src/$f" ] && [ -z "$(git -C "$src" ls-files -- "$f")" ] &&
+      [ "$(git -C "$src" hash-object -- "$f")" = "$(git -C "$src" rev-parse -q --verify "refs/remotes/origin/$base:$f")" ]; then
+      git -C "$src" add -- "$f" || true
+    fi
+  done
+  if git -C "$src" merge -q --ff-only --no-overwrite-ignore "refs/remotes/origin/$base" >&2; then
+    note "$r: $base is up to date"
+  else
+    for f in tightloop.json "$env"; do git -C "$src" reset -q -- "$f" || true; done
+    note "$r: could not fast-forward $base, left as it is"
+  fi
+}
+
 remove() {
-  local id="" force="" a folder m prefix slot r path src b problems=""
+  local id="" force="" a folder m prefix slot r path src b base env repos="" problems=""
   for a in "$@"; do case "$a" in --force) force=1 ;; -*) die "unknown option $a" ;; *) id="$a" ;; esac; done
   [ -n "$id" ] || die "which feature? worktree.sh remove <id>"
   folder="$(find_feature "$id")"
@@ -365,14 +401,22 @@ remove() {
   fi
   prefix="$(jq -r .branch "$m")"
 
-  while IFS=$'\t' read -r r path src; do
+  while IFS=$'\t' read -r r path src base env; do
+    # first, so a branch that was deleted on origin without a merge doesn't count as pushed
+    if git -C "$src" remote get-url origin >/dev/null 2>&1; then
+      if git -C "$src" fetch -q --prune origin </dev/null; then
+        repos="$repos$r"$'\t'"$src"$'\t'"$base"$'\t'"$env"$'\n'
+      else
+        note "$r: could not fetch, so your checkout is not updated"
+      fi
+    fi
     if [ -e "$folder/$path/.git" ] && [ -n "$(git -C "$folder/$path" status --porcelain)" ]; then
       problems="$problems$r: uncommitted changes"$'\n'
     fi
     for b in $(own_branches "$src" "$prefix"); do
       is_safe "$src" "$b" || problems="$problems$r: $b has commits that were never pushed"$'\n'
     done
-  done < <(jq -r '.repos[] | [.name, .path, .source] | @tsv' "$m")
+  done < <(jq -r '.repos[] | [.name, .path, .source, .base, .env] | @tsv' "$m")
   if [ -n "$problems" ] && [ -z "$force" ]; then
     printf '%s' "$problems" >&2
     die "nothing was removed. --force discards uncommitted changes and keeps unpushed branches"
@@ -396,6 +440,7 @@ remove() {
   rm -r "${STATE:?}/${slot:?}"
   rmdir "$(dirname "$folder")" 2>/dev/null || true
   echo "removed $id"
+  printf '%s' "$repos" | while IFS=$'\t' read -r r src base env; do update_checkout "$r" "$src" "$base" "$env" </dev/null; done
 }
 
 approve() {

@@ -2,6 +2,11 @@
 
 One dated entry of 2–3 lines per pull request, newest first.
 
+## 2027-01-01: Removing a feature leaves you on the current main
+
+`worktree remove` now also prunes references to deleted remote branches, and brings each checkout to its updated base branch.
+A checkout with uncommitted changes, or on a branch that isn't merged, stays as it is, and the script says why.
+
 ## 2027-01-01: Long builds survive a compacted conversation
 
 After a compaction, `build` reads the skill, the plan and the git state again, and it writes small decisions into the plan
