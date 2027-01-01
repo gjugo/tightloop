@@ -11,6 +11,7 @@ A script does the work: `scripts/worktree.sh` in this skill's folder. Run it by 
 | Command | Where | Does |
 |---|---|---|
 | `create <id>` | the home repo | Makes the folder for an approved plan and prints its path. Run it again to continue after an error |
+| `env [repo path]` | anywhere | The names and hosts in a repo's local config files, without other values |
 | `list` | anywhere | Every feature with its status, branches, port offset and folder |
 | `remove <id>` | outside the folder | Drops the feature's databases, worktrees and pushed branches |
 | `approve` | the feature folder | Commits a plan that the user changed and approved again |
@@ -24,13 +25,14 @@ moves the plan into it and commits it as the feature's first commit.
 **First use in a repo.** Look whether each repo the plan touches has `scripts/worktree-env.sh` (or the `env` path from
 `tightloop.json`). If one is missing and the repo needs ports, databases, installed packages or local files:
 
-1. Find out what running it takes: its README, compose file, package scripts, `.env.example` and the names (not the
-   values) in its local env files.
+1. Find out what running it takes: its README, compose file, package scripts, `.env.example`, and its local config files
+   through `worktree.sh env <repo path>`. Never open those files yourself: they hold secrets, and a guard may block it.
+   That doesn't stop the worktree from getting them, because `create` copies them without showing them.
 2. Write the script from `references/env-template.sh` in this skill's folder. Keep `up` and `down` safe to run twice.
    Create databases only with the given prefix, and drop only those.
-3. Look at the hosts in the env files that get copied (`.env`, `.env.*`, `.envrc`; files named after production or
-   staging are left out). If one points to a remote database or a live service, let `up` replace it with a local or a
-   test value, or ask the user.
+3. `env` also says which files `create` copies. Let `up` copy any other local file the app needs from `$TIGHTLOOP_SOURCE`,
+   without printing it. If a host points to a remote database or a live service, let `up` replace it with a local or a
+   test value, or ask the user. Ask too when a host is unclear or not shown.
 4. Show the script to the user, and go on when they agree. It is committed with the feature.
 
 A repo that needs nothing gets no script.

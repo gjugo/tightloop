@@ -76,8 +76,8 @@ folder, and pull requests before QA has passed. It reads command text, so it is 
 Codex and OpenCode don't have it. The real limits are yours to set:
 
 - branch protection on the base branch,
-- no production credentials in the checkouts that worktrees are made from (env files named after production or staging
-  aren't copied, but an ordinary `.env` is),
+- no production credentials in the checkouts that worktrees are made from (files named after production or staging
+  aren't copied, but an ordinary `.env` or `application.properties` is),
 - your agent's own permission rules, for example against deploy commands.
 
 Restacking after a merge needs a force-push to the feature's own branches. `stack.sh` does it with `--force-with-lease`. If

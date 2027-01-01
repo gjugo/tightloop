@@ -28,7 +28,7 @@ exists() { [ "$(echo "select 1 from pg_database where datname = '$1'" | pg psql 
 
 set_var() { # file key value: replace or add one line
   local rest=""
-  [ -f "$1" ] && rest="$(grep -v "^$2=" "$1" || true)"
+  [ -f "$1" ] && rest="$(LC_ALL=C grep -av "^$2=" "$1" || true)" # -a: a Latin-1 file is no binary
   (umask 077 && printf '%s\n' ${rest:+"$rest"} "$2=$3" >"$1") # a new file is private, an existing one keeps its mode
 }
 

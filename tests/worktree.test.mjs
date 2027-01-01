@@ -142,6 +142,111 @@ test('local env files are copied, those of production and staging are not', (t) 
   assert.equal(fs.statSync(path.join(out, 'ui/.env')).mode & 0o777, 0o600);
 });
 
+test('env shows names and hosts of local env files, and no other value', (t) => {
+  const w = shop(t);
+  write(path.join(w.ui, '.env.production'), 'LIVE=hidden1\n');
+  write(path.join(w.ui, 'app/.env.local'), [
+    '# OLD=hidden2', 'export TOKEN=hidden3', 'EMPTY=', "DATABASE_URL='postgres://me:hidden4@db.example.com:5432/shop?x=hidden5'",
+    'CACHE=redis://:hid@den6@127.0.0.1:6379/0 # hidden7', 'ODD=postgres://me:1234/hidden8@db.example.com/shop',
+    'HOOK=https://hooks.example.com/hidden9', 'JDBC=jdbc:sqlserver://sql.local:1433;password=hidden10', 'SMTP_HOST=mail.example.com',
+    'KEY="-----BEGIN KEY-----', 'hidden11=', '-----END KEY-----"', 'RAW=-----BEGIN KEY-----', 'hidden12=', '-----END KEY-----',
+    'LAST=hidden13\r', 'BROKEN="hidden14', 'hidden15=', '',
+  ].join('\n'));
+  const r = w.wt('env', path.join(w.ui, 'app'));
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.all, /hid|den6|1234/);
+  assert.deepEqual(r.out.split('\n').map((l) => l.trim()), [
+    '.env.production: not copied, named after production or staging', 'app/.env.local: copied by create, if git ignores it on the base branch too',
+    'TOKEN', 'EMPTY (empty)', 'DATABASE_URL -> db.example.com:5432', 'CACHE -> 127.0.0.1:6379', 'ODD (a URL, its host is unclear)',
+    'HOOK -> hooks.example.com', 'JDBC -> sql.local:1433', 'SMTP_HOST -> mail.example.com', 'KEY', 'RAW', 'LAST', 'BROKEN',
+    '(the value of BROKEN never ends; names after it are not shown)',
+  ]);
+  assert.equal(w.wt('env', w.api).out, 'No local config files.');
+});
+
+test('env shows no part of a multi-line value, and the names after it', (t) => {
+  const w = shop(t);
+  write(path.join(w.ui, '.git/info/exclude'), '.env\n*.properties\n');
+  write(path.join(w.ui, '.env'), [
+    'app.key="-----BEGIN KEY-----', 'hidden1=', '"', 'JSON="{', ' \\"a\\": 1', 'hidden2=', '"', 'YAML: "x', 'hidden3=', '"', 'LAST=hidden4', '',
+  ].join('\n'));
+  write(path.join(w.ui, 'a.properties'), Buffer.from([
+    'city=Z\xfcrich', 'pem=-----BEGIN KEY-----\\', '  hidden5=\\', '  -----END KEY-----', 'dir=C:\\\\tmp\\\\', 'password hidden6\\', '  hidden7=x',
+    'a/b=hidden8\\', '  hidden9=x', '# hidden10\\', 'last=hidden11', '',
+  ].join('\n'), 'latin1'));
+  const r = w.wt('env', w.ui);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.all, /hidden/);
+  assert.deepEqual(r.out.split('\n').filter((l) => l.startsWith('  ')).map((l) => l.trim()), [
+    'app.key', 'JSON', 'YAML', 'LAST', 'city', 'pem (several lines, not read)', 'dir', 'last',
+  ]);
+});
+
+test('env and create handle a byte order mark, escapes, other letters and links to production files', (t) => {
+  const w = shop(t);
+  write(path.join(w.ui, '.git/info/exclude'), '*.properties\n');
+  w.git(w.ui, 'config', 'core.excludesFile', path.join(w.ui, '.git/info/exclude'));
+  write(path.join(w.ui, 'a.properties'), '\ufefffirst.url=https://db.example.com/x\nurl=redis\\://hidden1\\u0040cache.example.com\n');
+  write(path.join(w.ui, 'z\u00fcrich.properties'), 'x=hidden2\n');
+  write(path.join(w.ui, 'app-prod.properties'), 'x=hidden3\n');
+  fs.symlinkSync('app-prod.properties', path.join(w.ui, 'linked.properties'));
+  const r = w.wt('env', w.ui);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.all, /hidden/);
+  assert.match(r.out, /^  first\.url -> db\.example\.com$/m);
+  assert.match(r.out, /^  url \(escaped characters, not read\)$/m);
+  assert.match(r.out, /^z\u00fcrich\.properties: copied/m);
+  assert.match(r.out, /^linked\.properties: not copied/m);
+  w.add();
+  const { out, code, all } = w.wt('create', ID);
+  assert.equal(code, 0, all);
+  assert.deepEqual(['a', 'z\u00fcrich', 'app-prod', 'linked'].filter((f) => has(out, 'ui', `${f}.properties`)), ['a', 'z\u00fcrich']);
+});
+
+test('env does not take the lines of a heredoc or a continued line in .envrc for names', (t) => {
+  const w = shop(t);
+  write(path.join(w.ui, '.envrc'), [
+    "export JWT=$(cat <<'EOF'", 'hidden1==', 'EOF', ')', 'export KEY="$(cat <<-END', 'hidden2=', '\tEND', ')"', 'cat > key.pem <<EOF', 'hidden3=', 'EOF',
+    'export LONG=\\', 'hidden4=', 'export QUOTED="a\\', 'hidden5=', '"', '# note \\', 'export API_HOST=api.example.com', 'cat <<EOF', 'hidden6=', '',
+  ].join('\n'));
+  const r = w.wt('env', w.ui);
+  assert.equal(r.code, 0, r.all);
+  assert.deepEqual(r.out.split('\n').slice(1).map((l) => l.trim()), [
+    'JWT', 'KEY', 'LONG (several lines, not read)', 'QUOTED', 'API_HOST -> api.example.com', '(the value of a heredoc never ends; names after it are not shown)',
+  ]);
+});
+
+test('ignored Java and .NET config is copied too, and env reads .properties files', (t) => {
+  const w = shop(t);
+  const res = 'src/main/resources';
+  const files = [`${res}/application.properties`, `${res}/application-prod.properties`, `${res}/application-local.yml`, 'appsettings.Development.json', 'notes.json'];
+  write(path.join(w.ui, '.git/info/exclude'), files.join('\n'));
+  write(path.join(w.ui, res, 'tracked.txt'), 'x\n');
+  w.git(w.ui, 'add', '.');
+  w.git(w.ui, 'commit', '-qm', 'resources');
+  for (const f of files) write(path.join(w.ui, f), 'a: hidden0\n');
+  write(path.join(w.ui, files[0]), [
+    '# old=hidden1', '! old=hidden2', 'quarkus.datasource.jdbc.url=jdbc:postgresql://db.example.com:5432/shop?password=hidden3',
+    '%dev.api-key = hidden4', 'mail.host: smtp.example.com', 'cache=redis\\://u\\:hidden5@127.0.0.1\\:6379', 'fallback=${URL:https://hidden6.example.com}',
+    'long=hidden7\\', '  hidden8=x\\', '  hidden9=y', 'last=hidden10', '',
+  ].join('\n'));
+  const r = w.wt('env', w.ui);
+  assert.equal(r.code, 0, r.all);
+  assert.doesNotMatch(r.all, /hidden/);
+  const lines = r.out.split('\n').map((l) => l.trim());
+  const at = lines.indexOf(`${files[0]}: copied by create, if git ignores it on the base branch too`);
+  assert.deepEqual(lines.slice(at + 1, at + 8), [
+    'quarkus.datasource.jdbc.url -> db.example.com:5432', '%dev.api-key', 'mail.host -> smtp.example.com', 'cache -> 127.0.0.1:6379',
+    'fallback (holds a URL, its host is unclear)', 'long (several lines, not read)', 'last',
+  ]);
+  assert.ok(lines.includes(`${files[1]}: not copied, named after production or staging`));
+  assert.equal(lines.filter((l) => l === '(names and hosts are not shown for this format)').length, 2);
+  w.add();
+  const { out, code, all } = w.wt('create', ID);
+  assert.equal(code, 0, all);
+  assert.deepEqual(files.filter((f) => has(out, 'ui', f)), [files[0], files[2], files[3]]);
+});
+
 test('an env file that only the checkout ignores is not copied, or it could be committed', (t) => {
   const w = shop(t);
   write(path.join(w.ui, '.git/info/exclude'), '');
