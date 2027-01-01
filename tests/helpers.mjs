@@ -20,11 +20,12 @@ export const write = (file, text) => {
 export const has = (...p) => fs.existsSync(path.join(...p));
 
 /** A temporary world: env for the scripts, a git shortcut, and run() that never throws. */
-export function world(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tightloop-')));
+export function world(t, base = os.tmpdir()) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(base, 'tightloop-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'bin');
-  write(path.join(bin, 'gh'), fs.readFileSync(path.join(ROOT, 'tests/fake-gh.mjs'), 'utf8'));
+  // not a copy: without .mjs in its name, Node 20 doesn't take it for a module
+  write(path.join(bin, 'gh'), `#!/bin/sh\nexec node '${path.join(ROOT, 'tests/fake-gh.mjs')}' "$@"\n`);
   fs.chmodSync(path.join(bin, 'gh'), 0o755);
   const env = {
     ...process.env, PATH: `${bin}:${process.env.PATH}`, TIGHTLOOP_STATE: path.join(dir, 'state'), FAKE_GH: path.join(dir, 'gh.json'),

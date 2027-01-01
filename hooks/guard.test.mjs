@@ -5,8 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { ID, PLAN, ROOT, WORKTREE, read, world, write } from '../tests/helpers.mjs';
 
-function setup(t) {
-  const w = world(t);
+function setup(t, base) {
+  const w = world(t, base);
   const solo = w.repo('solo');
   write(path.join(solo, 'docs/work', ID, 'plan.md'), PLAN.replace(/repo: (api|ui)/g, 'repo: solo'));
   const folder = w.run(solo, 'bash', WORKTREE, 'create', ID).out;
@@ -127,8 +127,8 @@ test('a pull request goes through once the check passes', (t) => {
 });
 
 test('edits stay in the feature folder or in temporary folders', (t) => {
-  // the test's own folder is a temporary one, so the guard gets another idea of where those are
-  const { folder, solo, dir, call } = setup(t);
+  // the test's own folder is a temporary one, so the guard gets another idea of where those are; /tmp always counts as one
+  const { folder, solo, dir, call } = setup(t, '/var/tmp');
   const env = { TMPDIR: path.join(dir, 'tmp') };
   fs.mkdirSync(env.TMPDIR);
   fs.symlinkSync(solo, path.join(folder, 'link'));

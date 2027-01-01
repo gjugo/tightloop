@@ -24,6 +24,7 @@ A small library of development skills for coding agents. The repo root is the pl
 ## Check
 
 - `node --test hooks/*.test.mjs tests/*.test.mjs` must pass. The tests use throwaway repos and a stand-in for `gh`.
+  GitHub Actions runs them on every pull request.
 - `claude plugin validate .` must pass. The warning about `CLAUDE.md` is expected (ADR 0005).
 - `claude --plugin-dir .` loads the plugin from this checkout.
 
