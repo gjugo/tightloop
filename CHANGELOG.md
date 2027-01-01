@@ -2,6 +2,11 @@
 
 One dated entry of 2–3 lines per pull request, newest first.
 
+## 2027-01-01: Long builds survive a compacted conversation
+
+After a compaction, `build` reads the skill, the plan and the git state again, and it writes small decisions into the plan
+with each task. It checks types, lint and the changed tests before each task's commit, and ends with how to start the app.
+
 ## 2027-01-01: Worktree setup works next to a secret guard
 
 `worktree.sh env` prints the names and hosts in a repo's local config files and no other values, so an agent needn't open

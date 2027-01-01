@@ -20,6 +20,8 @@ A small library of development skills for coding agents. The repo root is the pl
 
 - Architectural decisions go in `docs/adr/`, by the rules in its README.
 - Every pull request adds a dated entry of 2–3 lines at the top of `CHANGELOG.md`.
+- A pull request that changes `skills/` or `hooks/` raises `version` in `.claude-plugin/plugin.json`. Without that,
+  installed copies don't update.
 
 ## Check
 

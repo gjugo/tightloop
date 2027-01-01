@@ -8,6 +8,8 @@ argument-hint: "<id>"
 
 Build the approved plan, phase by phase, without asking the user, until every phase has its pull requests. The plan file
 is the state: read it, trust it over your memory, and keep it current. A crashed or repeated run continues from it.
+After your conversation was compacted or summarized, read this skill, the plan, and each repo's `git log` and `git status`
+again before you go on. Don't ask for a compaction between tasks: the next one often needs the code you just read.
 
 With `--managed` in the arguments, read `references/managed.md` in this skill's folder first; it replaces most of this.
 
@@ -34,10 +36,12 @@ Set the plan's status to `building`.
 ### 1. Tasks
 
 One task, one commit in its repo, in the order of `needs`. Mark a task `[~]` when you start it and `[x]` when it is
-committed; the plan's own changes go in with the home repo's next commit.
+committed; the plan's own changes go in with the home repo's next commit. Before that commit, write down under the plan's
+Decisions what later tasks need and the code doesn't show: a choice with its reason, or an approach that failed.
 
 Do most tasks yourself: a new subagent has to read the code again. Use subagents for independent tasks in different
 files, and for tasks marked `sonnet`, on that model if your agent can choose one. Write tests with the code they cover.
+Before a task's commit, run types and lint, and the tests of what you changed; whole suites wait for the test gates.
 Reuse the markup of the plan's mockups.
 
 A decision that wasn't planned and passes the ADR test (a real alternative, and hard to reverse or affecting code beyond
@@ -110,7 +114,8 @@ The text says what changed and why, and has:
 
 Then go on with the next phase. Don't wait for a merge.
 
-At the end, tell the user in a few lines: the pull requests in merge order, the QA result, deviations, and warnings.
+At the end, tell the user in a few lines: the pull requests in merge order, the QA result, deviations, and warnings. Add
+how to try the feature: the folder, start command and address of each app, from the feature folder's `AGENTS.md`.
 
 ## After the pull requests
 

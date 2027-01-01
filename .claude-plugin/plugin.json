@@ -1,6 +1,6 @@
 {
   "name": "tightloop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A small development loop for coding agents: plan a feature, build it in isolation, test it, open pull requests.",
   "author": { "name": "Gordan Jugo", "url": "https://github.com/gjugo" },
   "homepage": "https://github.com/gjugo/tightloop",
