@@ -203,17 +203,38 @@ test('env and create handle a byte order mark, escapes, other letters and links 
   assert.deepEqual(['a', 'z\u00fcrich', 'app-prod', 'linked'].filter((f) => has(out, 'ui', `${f}.properties`)), ['a', 'z\u00fcrich']);
 });
 
-test('env does not take the lines of a heredoc or a continued line in .envrc for names', (t) => {
+test('env stops at shell code instead of guessing what is a name', (t) => {
   const w = shop(t);
-  write(path.join(w.ui, '.envrc'), [
-    "export JWT=$(cat <<'EOF'", 'hidden1==', 'EOF', ')', 'export KEY="$(cat <<-END', 'hidden2=', '\tEND', ')"', 'cat > key.pem <<EOF', 'hidden3=', 'EOF',
-    'export LONG=\\', 'hidden4=', 'export QUOTED="a\\', 'hidden5=', '"', '# note \\', 'export API_HOST=api.example.com', 'cat <<EOF', 'hidden6=', '',
-  ].join('\n'));
-  const r = w.wt('env', w.ui);
-  assert.equal(r.code, 0, r.all);
-  assert.deepEqual(r.out.split('\n').slice(1).map((l) => l.trim()), [
-    'JWT', 'KEY', 'LONG (several lines, not read)', 'QUOTED', 'API_HOST -> api.example.com', '(the value of a heredoc never ends; names after it are not shown)',
-  ]);
+  const names = (...lines) => {
+    write(path.join(w.ui, '.envrc'), [...lines, 'hidden=', ''].join('\n'));
+    const r = w.wt('env', w.ui);
+    assert.equal(r.code, 0, r.all);
+    assert.doesNotMatch(r.all, /hidden/);
+    return r.out.split('\n').slice(1).map((l) => l.trim());
+  };
+  const stop = (n) => `(line ${n} is not plain KEY=value; nothing after it is shown)`;
+  assert.deepEqual(names("export A=$(op read x) # it's fine", "B='b' # b", "export JWT=$(cat <<'E-1' | tr a b"), ['A', 'B', 'JWT', stop(3)]);
+  for (const line of ["X=$'a", 'X="a"\'b', 'X=a"b', 'X=a`cat', 'X="a" Y="b']) assert.deepEqual(names(line), ['X', stop(1)], line);
+  assert.deepEqual(names('cat > key.pem <<EOF'), [stop(1)]);
+  assert.deepEqual(names('X="a', 'b" Y="c'), ['X', stop(2)]);
+  assert.deepEqual(names('X="$(cat <<-END', 'hidden1=', 'END', ')"', 'LONG=\\', 'hidden2=', 'API_HOST=api.example.com', 'use nix'),
+    ['X', 'LONG (several lines, not read)', 'API_HOST -> api.example.com', stop(8)]);
+});
+
+test('a link that reaches a production file over other links is not copied', (t) => {
+  const w = shop(t);
+  write(path.join(w.ui, '.env.production'), 'A=1\n');
+  write(path.join(w.dir, 'live-production/settings'), 'A=1\n');
+  fs.symlinkSync('.env.production', path.join(w.ui, '.env.shared'));
+  fs.symlinkSync('.env.shared', path.join(w.ui, '.env'));
+  fs.symlinkSync(path.join(w.dir, 'live-production'), path.join(w.dir, 'conf'));
+  fs.symlinkSync('../conf/settings', path.join(w.ui, '.env.local'));
+  write(path.join(w.dir, 'shared/settings'), 'A=1\n');
+  fs.symlinkSync('../shared/settings', path.join(w.ui, '.env.test'));
+  w.add();
+  const { out, code, all } = w.wt('create', ID);
+  assert.equal(code, 0, all);
+  assert.deepEqual(['.env', '.env.shared', '.env.local', '.env.test'].filter((f) => has(out, 'ui', f)), ['.env.test']);
 });
 
 test('ignored Java and .NET config is copied too, and env reads .properties files', (t) => {

@@ -75,8 +75,15 @@ local_files() { # repo: its ignored config files (.env, Java, .NET), wherever th
     while IFS= read -r f; do [ ! -f "$1/$f" ] || printf '%s\n' "$f"; done
 }
 
-is_live() { # repo file: it, or what it links to, is named after production or staging; "products" is no production
-  [[ "$(lower "$2 $(readlink "$1/$2" || true)" | sed -E 's/product([^i]|$)/\1/g')" =~ prod|stag ]]
+is_live() { # repo file: it, or anything it links to, is named after production or staging; "products" is no production
+  local at="$1/$2" seen="$2" to hops=0
+  while [ -L "$at" ]; do
+    [ $((hops += 1)) -le 20 ] || return 0
+    to="$(readlink "$at")" || return 0
+    case "$to" in /*) at="$to" ;; *) at="$(dirname "$at")/$to" ;; esac
+    seen="$seen $to $(real "$(dirname "$at")")" || return 0 # its folder can be a link too
+  done
+  [[ "$(lower "$seen" | sed -E 's/product([^i]|$)/\1/g')" =~ prod|stag ]]
 }
 
 copy_local_files() { # source target: the local files, never those of production or staging
@@ -108,6 +115,8 @@ show_env() { # [repo path]: what an agent may know about the local config files;
     LC_ALL=C awk -v props="$props" '
       function goes_on(line) { return match(line, /\\+$/) && RLENGTH % 2 } # an even number is escaped backslashes
       function plain(h) { return h ~ /^[A-Za-z0-9._-]+(:[0-9]+)?(,[A-Za-z0-9._-]+(:[0-9]+)?)*$/ || h ~ /^\[[0-9A-Fa-f:]+\](:[0-9]+)?$/ }
+      # shell code can hold secrets in any form, so nothing is guessed after it
+      function halt() { print "  (line " NR " is not plain KEY=value; nothing after it is shown)"; open = ""; exit }
       function describe(name, v,   rest, at) {
         if (v == "") return " (empty)"
         if (match(v, /^[A-Za-z][A-Za-z0-9+.:-]*:\/\//)) {
@@ -123,33 +132,30 @@ show_env() { # [repo path]: what an agent may know about the local config files;
       NR == 1 { sub(/^\357\273\277/, "") } # a byte order mark
       { sub(/\r$/, "") }
       # the lines of a multi-line value can look like names
-      doc != "" { end = $0; gsub(/^[ \t]+|[ \t]+$/, "", end); if (end == doc) doc = ""; next }
       more { more = goes_on($0); next }
-      open != "" { if (open == "\"") gsub(/\\./, ""); if (index($0, open)) open = ""; next }
+      open != "" { if (open == "\"") gsub(/\\./, ""); if (at = index($0, open)) { if (length(open) == 1 && substr($0, at + 1) !~ /^[ \t]*(#.*)?$/) halt(); open = "" }; next }
       /^[ \t]*#/ || props && /^[ \t]*!/ { next }
       { more = goes_on($0) } # also for a line whose name is not understood below
-      !props && match($0, /<<-?[ \t]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*["\047]?[ \t]*$/) { # a heredoc in .envrc
-        doc = substr($0, RSTART); gsub(/[^A-Za-z0-9_]/, "", doc); last = "a heredoc"
-      }
-      !(props ? match($0, /^[ \t]*[A-Za-z0-9_.%"\[\]-]+[ \t]*[=:]/) : match($0, /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_.-]*([ \t]*=|:[ \t])/)) { next }
+      !(props ? match($0, /^[ \t]*[A-Za-z0-9_.%"\[\]-]+[ \t]*[=:]/) : match($0, /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_.-]*([ \t]*=|:[ \t])/)) { if (!props && /[^ \t]/) halt(); next }
       {
         name = substr($0, 1, RLENGTH - 1); v = substr($0, RLENGTH + 1)
         gsub(/^[ \t]+|:?[ \t]*$/, "", name); sub(/^export[ \t]+/, "", name); gsub(/^[ \t]+|[ \t]+$/, "", v)
-        c = substr(v, 1, 1)
+        c = substr(v, 1, 1); odd = 0
         if (!props && (c == "\"" || c == "\047" || c == "`")) {
           v = substr(v, 2); if (c == "\"") gsub(/\\./, "", v)
-          if (at = index(v, c)) v = substr(v, 1, at - 1); else { open = c; more = 0 }
+          if (at = index(v, c)) { odd = substr(v, at + 1) !~ /^[ \t]*(#.*)?$/; v = substr(v, 1, at - 1) } else { open = c; more = 0 }
         } else {
-          if (!props) sub(/(^|[ \t]+)#.*$/, "", v)
+          if (!props) { sub(/(^|[ \t]+)#.*$/, "", v); rest = v; gsub(/\$\([^()]*\)/, "", rest); odd = rest ~ /["\047`]|\$\(|<</ }
           if (!more && v ~ /^-----BEGIN/ && v !~ /-----END/) open = "-----END"
         }
         # a value that goes on in the next line: its host may be cut in two
         coded = props && v ~ /\\u00/ # may be the @ after a password
         if (props) gsub(/\\/, "", v)
         if (open != "") last = name
-        print "  " name (more ? " (several lines, not read)" : coded ? " (escaped characters, not read)" : open != "" ? "" : describe(name, v))
+        print "  " name (more ? " (several lines, not read)" : coded ? " (escaped characters, not read)" : open != "" || odd ? "" : describe(name, v))
+        if (odd) halt()
       }
-      END { if (open doc != "") print "  (the value of " last " never ends; names after it are not shown)" }' "$repo/$f"
+      END { if (open != "") print "  (the value of " last " never ends; names after it are not shown)" }' "$repo/$f"
   done < <(local_files "$repo")
   [ -n "$any" ] || echo "No local config files."
 }
