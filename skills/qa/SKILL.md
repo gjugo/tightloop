@@ -1,6 +1,6 @@
 ---
 name: qa
-description: Test a built phase against the acceptance criteria of its plan, independently of whoever built it, and write the verdict to qa.md. Changes nothing else.
+description: Independently test a built phase of a tightloop plan from docs/work/ against its acceptance criteria and write the verdict to qa.md. Use when the build skill calls it or the user wants QA of such a plan. Not for general testing.
 argument-hint: "<id> <phase> [whole feature]"
 context: fork
 background: false
@@ -56,4 +56,5 @@ Add a round to `qa.md` in the form of `references/report-template.md` in this sk
 for style, naming, or how you would have built it; such remarks go under Notes, if anywhere. Every problem has steps that
 reproduce it.
 
-Your final message is the verdict, then one line per problem.
+Your final message is the verdict, then one line per problem. End with the next step (not with `--managed`):
+`**Next:** /tightloop:build <id>`, which fixes the problems after a fail, and goes on to the pull requests after a pass.

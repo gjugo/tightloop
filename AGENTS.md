@@ -4,7 +4,9 @@ A small library of development skills for coding agents. The repo root is the pl
 
 ## Rules
 
-- **Four skills:** `spec`, `worktree`, `build`, `qa`. Don't add one without an ADR.
+- **Four skills and a router:** `spec`, `worktree`, `build`, `qa`, and `tightloop`, which only picks one of them. Don't add
+  one without an ADR.
+- **Every skill ends with the next step:** a `**Next:**` line with the command to copy, except with `--managed`.
 - **Generic:** nothing about a particular project or orchestrator in `skills/` or `hooks/`.
 - **Each skill folder works alone.** It never reads `docs/contract.md` or another skill's files at run time.
 - **Short:** a `SKILL.md` stays under about 150 lines, and details go in `references/`. Descriptions are one to three

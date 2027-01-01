@@ -2,6 +2,16 @@
 
 One dated entry of 2–3 lines per pull request, newest first.
 
+## 2027-01-01: One skill to start from
+
+`/tightloop` takes a request in your own words, looks up where the feature stands and runs the right skill. Every
+skill now ends with a `Next:` line that says what to do or run (ADR 0008, amends 0001).
+
+## 2027-01-01: Skills say when to use them
+
+The descriptions of `worktree`, `build` and `qa` name the tightloop plan they need, so ordinary build or test requests
+shouldn't start them. `build` has a template for a project's first ADR, and says how to mark merges without GitHub.
+
 ## 2027-01-01: One pull request per repo by default
 
 `/tightloop:spec` now plans one phase, so a feature is one pull request in each repo it touches. It proposes stacked

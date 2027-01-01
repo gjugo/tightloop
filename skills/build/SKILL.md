@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build an approved plan in its feature folder until its pull requests are open. Covers tasks, review, tests, QA rounds and changelog. Run it again to continue, or after a merge or requested changes.
+description: Build an approved tightloop plan from docs/work/ until its pull requests are open. Use when the user wants to build or continue such a plan, or after a merge or requested changes. Not for compiling or running an app.
 argument-hint: "<id>"
 ---
 
@@ -41,8 +41,9 @@ files, and for tasks marked `sonnet`, on that model if your agent can choose one
 Reuse the markup of the plan's mockups.
 
 A decision that wasn't planned and passes the ADR test (a real alternative, and hard to reverse or affecting code beyond
-this feature) gets a draft in `docs/work/<id>/adr/<slug>.md`, in the form of the existing records, with `- Status:
-accepted` and `- Phase: <n>`. Name it in the pull request. If it contradicts the plan or an accepted ADR, stop (see "When
+this feature) gets a draft in `docs/work/<id>/adr/<slug>.md`, in the form of the existing records. If there are none, use
+the template in `assets/adr-readme.md` in this skill's folder. Leave the number out of the title, set its one
+status line to `- Status: accepted`, and add `- Phase: <n>`. Name it in the pull request. If it contradicts the plan or an accepted ADR, stop (see "When
 stuck").
 
 ### 2. Base branch
@@ -116,6 +117,8 @@ At the end, tell the user in a few lines: the pull requests in merge order, the 
 The user merged something, or asked for changes. Run `stack.sh status` and read the open pull requests' reviews and
 comments.
 
+- **The last QA round of an open phase failed:** commit `qa.md`, run `stack.sh start <phase>`, and go on with "fail" in
+  step 5, before anything else here.
 - **Changes requested:** `stack.sh start <phase>` of that pull request, then the change, a review of it, the gates, a QA
   round, and the existing changelog entry updated, not a second one. A change to an acceptance criterion needs the
   user's own word; then edit the plan in the lowest open phase, so that every phase above gets it, and run the
@@ -124,6 +127,8 @@ comments.
 - **Always then:** `stack.sh restack`, the gates again in every phase whose code changed, `check.sh` with a new QA round
   where it asks for one, and `stack.sh push`. It also points the pull requests at their new bases. If force-pushes are
   not allowed in this session, tell the user to run `stack.sh push`, with its full path.
+- **Without GitHub:** when the user says that a phase is merged and `stack.sh status` doesn't show it, as after a squash
+  merge, run `stack.sh merged <phase> <repo>` before the restack, only for the repos where it is merged.
 - **Review comments:** answer each with what you did. Don't resolve or merge anything for the user.
 - If `restack` renumbered an ADR, correct the number in the other repos and in the pull request texts.
 
@@ -136,3 +141,12 @@ comments.
 
 **When stuck** (QA rounds used up, a contradiction, a missing decision or access): set the status to `blocked`, write the
 question with its options and your recommendation under `### Open questions` in the plan, commit, tell the user, and stop.
+
+## Next step
+
+However the run ends, its last line starts with `**Next:**` and says what the user does now, with the command to copy:
+
+- Pull requests open: merge them in order, in a stack only the lowest. Then, or with review comments, `/tightloop:build <id>`
+  here again. Everything merged: `/tightloop:worktree remove <id>` from the home repo.
+- Blocked: answer the question, then `/tightloop:build <id>`.
+- Not approved, or the wrong folder: `/tightloop:spec <id>`, or the `cd` command to the right one.

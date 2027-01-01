@@ -11,7 +11,7 @@ stack.sh start <phase>  check out the phase's branch in every repo it touches, m
 stack.sh restack        rebase every open branch onto its base again: after a merge, a change below, or news on the base
 stack.sh push           push every open branch, and point its pull request at the right base
 stack.sh adr <phase>    give the phase's ADR drafts their numbers and move them to docs/adr
-stack.sh merged <phase> mark a phase as merged, where there is no GitHub to ask
+stack.sh merged <phase> [repo]  mark a phase as merged, in one repo or in all, where there is no GitHub to ask
 E
 }
 
@@ -340,7 +340,7 @@ adr() {
     [ "$d" != "$FEATURE/" ] && [ -d "$d" ] || die "$f: no repo '$r' in this feature"
     if [ ! -d "$d/docs/adr" ]; then
       mkdir -p "$d/docs/adr"
-      cp "$(dirname "$0")/../references/adr-readme.md" "$d/docs/adr/README.md"
+      cp "$(dirname "$0")/../assets/adr-readme.md" "$d/docs/adr/README.md"
     fi
     n="$({ adr_numbers "$d" "$(base_of "$r")"; find "$d/docs/adr" -name '[0-9][0-9][0-9][0-9]-*.md' -exec basename {} \; | cut -c1-4; } | next_adr)"
     awk -v n="$n" '!title && sub(/^# /, "# " n ": ") { title = 1 } !/^- (Phase|Repo): / { print }' "$f" >"$d/docs/adr/$n-$slug.md"
@@ -351,11 +351,15 @@ adr() {
 }
 
 merged() {
-  local r d
+  local r d b
   need_phase "${1:-}"
-  for r in $(repos); do
+  b="$PREFIX-$1"
+  [ -z "${2:-}" ] || repos | grep -qxF -- "$2" || die "no repo '$2' in this feature"
+  for r in ${2:-$(repos)}; do
     d="$(dir_of "$r")"
-    if has_branch "$d" "$PREFIX-$1"; then set_conf "$d" "$PREFIX-$1" merged true; fi
+    has_branch "$d" "$b" || continue
+    warn_left_out "$r" "$d" "$b" "$(conf "$d" "$b" pushed)"
+    set_conf "$d" "$b" merged true
   done
 }
 

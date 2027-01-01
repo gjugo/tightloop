@@ -1,7 +1,7 @@
 # 0001: Four skills cover the whole process
 
 - Date: 2026-12-31
-- Status: accepted
+- Status: accepted, amended by 0008
 
 ## Context
 

@@ -1,6 +1,6 @@
 ---
 name: worktree
-description: Create, list or remove the isolated folder of a planned feature, with its own worktrees, branches, ports and databases.
+description: Create, list or remove the isolated folder of a tightloop plan, with its own worktrees, branches, ports and databases. Use when a plan is approved and needs its folder, or to find or clean up a feature's folder.
 argument-hint: "create <id> | list | remove <id>"
 ---
 
@@ -36,16 +36,27 @@ moves the plan into it and commits it as the feature's first commit.
 A repo that needs nothing gets no script.
 
 Then run `create`. If the environment script fails, read its message, fix the script in the feature folder, and run
-`create` again. Tell the user the folder and how to start the build in a fresh session:
-
-```sh
-cd <folder> && claude --permission-mode auto "/tightloop:build <id>"
-```
-
-With another agent: start it in that folder and ask for the `build` skill with the id.
+`create` again.
 
 ## Remove
 
 `remove` refuses when there are uncommitted changes or commits that were never pushed, and lists them. Show the user the
 list. Use `--force` only when they ask for it after seeing it: it discards uncommitted changes, and keeps branches with
 unpushed commits.
+
+## Next step
+
+Always end with what the user does now, on a line that starts with `**Next:**`:
+
+- After `create`: start the build in a fresh session. With another agent than Claude Code: start it in that folder and ask
+  for the `build` skill with the id.
+
+  ```sh
+  cd <folder> && claude --permission-mode auto "/tightloop:build <id>"
+  ```
+
+- After `approve`: the same command, to build what changed.
+- After `list`: the step for each feature. `approved`, `building` or `qa`: the same command. `blocked`: answer the question
+  in its plan, then the same command. `done`: merge its pull requests, then the same command, or `remove` when all are merged.
+- After `remove`: nothing is left to do for this feature; `/tightloop:spec <what to build>` starts another. If it refused:
+  what to push, commit or merge first.

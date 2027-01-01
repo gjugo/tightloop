@@ -178,6 +178,7 @@ test('a slug that ends like another one gets its own number in the plan', (t) =>
   for (const s of ['auto-save-it', 'save-it']) write(path.join(work, `adr/${s}.md`), ADR(s, 1));
   const folder = w.run(solo, 'bash', WORKTREE, 'create', ID).out;
   assert.equal(w.run(folder, 'bash', STACK, 'adr', '1').code, 0);
+  assert.match(read(folder, 'solo/docs/adr/README.md'), /^# Architecture decision records\n/); // the repo's first record brings it
   assert.match(read(folder, 'solo/docs/work', ID, 'plan.md'), /^ADRs: 0001-auto-save-it \(new\), 0002-save-it \(new\)$/m);
 });
 
@@ -304,6 +305,18 @@ test('a phase merged into a branch that had already landed is not taken for merg
   const r = w.ok(w.stack('restack'));
   assert.match(r.err, /not on the base branch. It needs a new pull request/);
   assert.deepEqual(w.subjects('api', `origin/main..${B2}`), ['feat: share', 'docs: phase 2']);
+});
+
+test('a phase marked as merged by hand: only in the named repo, and local commits left out are named', (t) => {
+  const w = built(t);
+  const merged = (repo) => w.run(w.at[repo], 'git', 'config', 'branch.feat/saved-filters-2.tightloop-merged').out;
+  w.edit('ui', 'src/late.txt', () => 'late\n');
+  w.commit('ui', 'fix: late');
+  assert.match(w.ok(w.stack('merged', '2', 'ui')).err, /ui: feat\/saved-filters-2 was merged without these local commits: \w+ fix: late/);
+  assert.deepEqual([merged('ui'), merged('api')], ['true', '']);
+  assert.match(w.stack('merged', '2', 'nope').err, /no repo 'nope'/);
+  w.ok(w.stack('merged', '2'));
+  assert.equal(merged('api'), 'true');
 });
 
 test('status warns about CI that skips stacked pull requests', (t) => {

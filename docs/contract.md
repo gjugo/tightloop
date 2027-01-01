@@ -97,7 +97,8 @@ never asks the user. Each skill's `references/managed.md` says what the prompt m
 | Work folder | `docs/work/<id>/` | A path given by the orchestrator |
 | Result | Files and a short summary | The same, plus a final `json` block |
 
-The report is the last `json` code block of the final message.
+The report is the last `json` code block of the final message. Orchestrators call `spec`, `build` and `qa` themselves, never
+the router `tightloop`. Without `--managed`, every skill's last line starts with `**Next:**`, for people.
 
 | Skill | Fields |
 |---|---|

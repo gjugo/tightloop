@@ -107,6 +107,11 @@ From now on the acceptance criteria are frozen: only the user changes them.
 
 ## 7. Next step
 
-Tell the user the plan is ready and give its id. Offer to create its folder with the `worktree` skill. The build then
-runs in a fresh session there with the `build` skill, so this conversation isn't carried along. Don't start building in
-this session.
+Always end with one line that starts with `**Next:**` and says what the user does now (not with `--managed`):
+
+- Waiting for answers or approval: answer, ask for changes, or say "approved".
+- Approved: offer to make its folder with the `worktree` skill, `/tightloop:worktree create <id>`, and run it if they agree.
+- Stopped before that: `/tightloop:spec <id>` goes on with this plan.
+
+Outside Claude Code, name the skill and the id instead of the command. Don't start building in this session: the build
+runs in a fresh one in that folder, so this conversation isn't carried along.

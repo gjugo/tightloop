@@ -11,6 +11,7 @@ there are tested pull requests.
 
 | Skill | Does |
 |---|---|
+| `tightloop` | Takes what you want in your own words, looks up where it stands, and runs the right one of these |
 | `spec` | Researches, asks what matters, and writes a plan with acceptance criteria, phases, mockups and ADR drafts |
 | `worktree` | Makes an isolated folder per feature: worktrees of every repo it touches, its own ports and databases |
 | `build` | Tasks, review, test gates, QA rounds, documents, and one pull request per repo |
@@ -40,8 +41,14 @@ From a checkout: `claude --plugin-dir ../tightloop`.
 In your project (Claude Code; other agents name the skills without the prefix):
 
 ```
-/tightloop:spec Users can save a filter and open it again on any device
+/tightloop Users can save a filter and open it again on any device
 ```
+
+That is the one to remember. It also takes "continue the saved filters" or "what is next?", and every skill ends with a
+`Next:` line. You can also call each skill directly, here `/tightloop:spec`.
+
+To leave out even `/tightloop`, add a line to your project's `AGENTS.md` or `CLAUDE.md`: "Start every new feature and bug fix
+with the `tightloop` skill." Without it, the agent may decide to just write the code.
 
 Answer the questions, look at `docs/work/<id>/plan.md` and its mockups, and approve. The skill then offers to make the
 feature's folder and prints the command that starts the build there in a fresh session:
