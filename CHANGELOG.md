@@ -5,7 +5,7 @@ One dated entry of 2–3 lines per pull request, newest first.
 ## 2027-01-01: Long builds survive a compacted conversation
 
 After a compaction, `build` reads the skill, the plan and the git state again, and it writes small decisions into the plan
-with each task. At the end it also says how to start the app, so you can try the feature yourself.
+with each task. It checks types, lint and the changed tests before each task's commit, and ends with how to start the app.
 
 ## 2027-01-01: Tests run on every pull request
 

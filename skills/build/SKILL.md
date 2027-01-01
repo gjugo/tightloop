@@ -41,6 +41,7 @@ Decisions what later tasks need and the code doesn't show: a choice with its rea
 
 Do most tasks yourself: a new subagent has to read the code again. Use subagents for independent tasks in different
 files, and for tasks marked `sonnet`, on that model if your agent can choose one. Write tests with the code they cover.
+Before a task's commit, run types and lint, and the tests of what you changed; whole suites wait for the test gates.
 Reuse the markup of the plan's mockups.
 
 A decision that wasn't planned and passes the ADR test (a real alternative, and hard to reverse or affecting code beyond
