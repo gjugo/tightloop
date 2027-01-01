@@ -2,6 +2,11 @@
 
 One dated entry of 2–3 lines per pull request, newest first.
 
+## 2027-01-01: Long builds survive a compacted conversation
+
+After a compaction, `build` reads the skill, the plan and the git state again before it goes on. It also writes small
+decisions into the plan with each task, so they no longer exist only in the conversation.
+
 ## 2027-01-01: Tests run on every pull request
 
 GitHub Actions runs the test suite on Linux with the oldest supported Node, and on macOS with its Bash 3.2. Nothing
