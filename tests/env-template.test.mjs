@@ -27,7 +27,7 @@ function setup(t) {
   }
   Object.assign(w.env, { TIGHTLOOP_PORT_OFFSET: '200', TIGHTLOOP_DB_PREFIX: 'tl2_', FAIL_COPY: '' });
   write(path.join(w.env.DBS, 'shop'), 'rows\n');
-  write(path.join(w.dir, '.env.local'), 'PORT=3000\nKEEP=1\n');
+  write(path.join(w.dir, '.env.local'), Buffer.from('PORT=3000\nCITY=Z\xfcrich\nKEEP=1\n', 'latin1'));
   const env = (cmd) => w.run(w.dir, 'bash', path.join(ROOT, 'skills/worktree/references/env-template.sh'), cmd);
   return { ...w, up: () => env('up'), down: () => env('down'), dbs: () => fs.readdirSync(w.env.DBS).sort() };
 }

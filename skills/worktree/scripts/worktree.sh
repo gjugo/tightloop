@@ -10,6 +10,7 @@ MAX_SLOTS=60
 usage() {
   cat <<'E'
 worktree.sh create <id>              isolated folder for an approved plan; run it again to continue after an error
+worktree.sh env [repo path]          names and hosts in a repo's local config files, no other values
 worktree.sh list                     every feature with its status, branches, port offset and folder
 worktree.sh remove <id> [--force]    drop databases, worktrees and pushed branches
 worktree.sh approve [message]        inside a feature folder: commit a plan the user changed and approved again
@@ -22,6 +23,7 @@ command -v jq >/dev/null || die "jq is missing; install it first"
 
 front() { awk -v k="$2:" '/^---$/ { if (++n == 2) exit; next } n == 1 && $1 == k { print $2; exit }' "$1"; }
 slug_of() { echo "$1" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}-//'; }
+lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
 real() { (cd "$1" 2>/dev/null && pwd -P); }
 
 # "<repo> <first phase that has a task in it>", one line per repo of the plan
@@ -67,20 +69,95 @@ run_env() { # up|down folder repo-name; prints what the script prints
     TIGHTLOOP_DB_PREFIX="tl${slot}_" TIGHTLOOP_FEATURE="$2" TIGHTLOOP_SOURCE="$src" bash "$env" "$1")
 }
 
-copy_local_files() { # source target: ignored .env files, never those of production or staging, wherever they are
+local_files() { # repo: its ignored config files (.env, Java, .NET), wherever they are
+  local f names='\.env|\.env\.[^/]*|\.envrc|[^/]*\.properties|application[^/]*\.ya?ml|appsettings[^/]*\.json'
+  (cd "$1" && git -c core.quotePath=false ls-files --others --ignored --exclude-standard --directory) | { grep -iE "(^|/)($names)\$" || true; } |
+    while IFS= read -r f; do [ ! -f "$1/$f" ] || printf '%s\n' "$f"; done
+}
+
+is_live() { # repo file: it, or anything it links to, is named after production or staging; "products" is no production
+  local at="$1/$2" seen="$2" to hops=0
+  while [ -L "$at" ]; do
+    [ $((hops += 1)) -le 20 ] || return 0
+    to="$(readlink "$at")" || return 0
+    case "$to" in /*) at="$to" ;; *) at="$(dirname "$at")/$to" ;; esac
+    seen="$seen $to $(real "$(dirname "$at")")" || return 0 # its folder can be a link too
+  done
+  [[ "$(lower "$seen" | sed -E 's/product([^i]|$)/\1/g')" =~ prod|stag ]]
+}
+
+copy_local_files() { # source target: the local files, never those of production or staging
   local f
-  (cd "$1" && git ls-files --others --ignored --exclude-standard --directory) | while IFS= read -r f; do
-    case "$(basename "$f" | tr '[:upper:]' '[:lower:]')" in .env | .env.* | .envrc) ;; *) continue ;; esac
-    [ -f "$1/$f" ] || continue
+  local_files "$1" | while IFS= read -r f; do
     [ -e "$2/$f" ] && continue
-    # "products" is no production
-    case "$(echo "$f" | tr '[:upper:]' '[:lower:]' | sed -E 's/product([^i]|$)/\1/g')" in *prod* | *stag*) note "not copied: $f"; continue ;; esac
+    if is_live "$1" "$f"; then note "not copied: $f"; continue; fi
     # ignored in the user's checkout, but maybe not on this branch: then it could be committed
     git -C "$2" check-ignore -q -- "$f" || { note "not copied, git doesn't ignore it on this branch: $f"; continue; }
     mkdir -p "$2/$(dirname "$f")"
     cp -p "$1/$f" "$2/$f"
     note "copied $f"
   done
+}
+
+show_env() { # [repo path]: what an agent may know about the local config files; a value is shown only if it is a plain host
+  local repo f props any=""
+  repo="$(git -C "${1:-.}" rev-parse --show-toplevel 2>/dev/null)" || die "no git repo at ${1:-.}"
+  while IFS= read -r f; do
+    any=1
+    if is_live "$repo" "$f"; then echo "$f: not copied, named after production or staging"; continue; fi
+    echo "$f: copied by create, if git ignores it on the base branch too"
+    case "$(lower "$f")" in
+      *.yml | *.yaml | *.json) echo "  (names and hosts are not shown for this format)"; continue ;;
+      *.properties) props=1 ;;
+      *) props="" ;;
+    esac
+    # bytes, not characters: .properties files are often Latin-1, on which the awk of macOS stops
+    LC_ALL=C awk -v props="$props" '
+      function goes_on(line) { return match(line, /\\+$/) && RLENGTH % 2 } # an even number is escaped backslashes
+      function plain(h) { return h ~ /^[A-Za-z0-9._-]+(:[0-9]+)?(,[A-Za-z0-9._-]+(:[0-9]+)?)*$/ || h ~ /^\[[0-9A-Fa-f:]+\](:[0-9]+)?$/ }
+      # shell code can hold secrets in any form, so nothing is guessed after it
+      function halt() { print "  (line " NR " is not plain KEY=value; nothing after it is shown)"; open = ""; exit }
+      function describe(name, v,   rest, at) {
+        if (v == "") return " (empty)"
+        if (match(v, /^[A-Za-z][A-Za-z0-9+.:-]*:\/\//)) {
+          v = substr(v, RLENGTH + 1)
+          if (at = match(v, /[\/?#;]/)) { rest = substr(v, at); v = substr(v, 1, at - 1) }
+          sub(/^.*@/, "", v)
+          # an @ further on: the cut may be inside a password
+          return (rest !~ /@/ && plain(v)) ? " -> " v : " (a URL, its host is unclear)"
+        }
+        if (v ~ /:\/\//) return " (holds a URL, its host is unclear)"
+        return (toupper(name) ~ /(^|[_.-])HOST(NAME)?$/ && plain(v)) ? " -> " v : ""
+      }
+      NR == 1 { sub(/^\357\273\277/, "") } # a byte order mark
+      { sub(/\r$/, "") }
+      # the lines of a multi-line value can look like names
+      more { more = goes_on($0); next }
+      open != "" { if (open == "\"") gsub(/\\./, ""); if (at = index($0, open)) { if (length(open) == 1 && substr($0, at + 1) !~ /^[ \t]*(#.*)?$/) halt(); open = "" }; next }
+      /^[ \t]*#/ || props && /^[ \t]*!/ { next }
+      { more = goes_on($0) } # also for a line whose name is not understood below
+      !(props ? match($0, /^[ \t]*[A-Za-z0-9_.%"\[\]-]+[ \t]*[=:]/) : match($0, /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_.-]*([ \t]*=|:[ \t])/)) { if (!props && /[^ \t]/) halt(); next }
+      {
+        name = substr($0, 1, RLENGTH - 1); v = substr($0, RLENGTH + 1)
+        gsub(/^[ \t]+|:?[ \t]*$/, "", name); sub(/^export[ \t]+/, "", name); gsub(/^[ \t]+|[ \t]+$/, "", v)
+        c = substr(v, 1, 1); odd = 0
+        if (!props && (c == "\"" || c == "\047" || c == "`")) {
+          v = substr(v, 2); if (c == "\"") gsub(/\\./, "", v)
+          if (at = index(v, c)) { odd = substr(v, at + 1) !~ /^[ \t]*(#.*)?$/; v = substr(v, 1, at - 1) } else { open = c; more = 0 }
+        } else {
+          if (!props) { sub(/(^|[ \t]+)#.*$/, "", v); rest = v; gsub(/\$\([^()]*\)/, "", rest); odd = rest ~ /["\047`]|\$\(|<</ }
+          if (!more && v ~ /^-----BEGIN/ && v !~ /-----END/) open = "-----END"
+        }
+        # a value that goes on in the next line: its host may be cut in two
+        coded = props && v ~ /\\u00/ # may be the @ after a password
+        if (props) gsub(/\\/, "", v)
+        if (open != "") last = name
+        print "  " name (more ? " (several lines, not read)" : coded ? " (escaped characters, not read)" : open != "" || odd ? "" : describe(name, v))
+        if (odd) halt()
+      }
+      END { if (open != "") print "  (the value of " last " never ends; names after it are not shown)" }' "$repo/$f"
+  done < <(local_files "$repo")
+  [ -n "$any" ] || echo "No local config files."
 }
 
 create() {
@@ -336,5 +413,6 @@ cmd="${1:-}"
 [ $# -gt 0 ] && shift
 case "$cmd" in
   create | list | remove | approve) "$cmd" "$@" ;;
+  env) show_env "$@" ;;
   *) usage; [ -z "$cmd" ] || exit 1 ;;
 esac
