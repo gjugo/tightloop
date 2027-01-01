@@ -49,6 +49,7 @@ Screens and their states: loading, empty, error, mobile. Refers to `mockups/`.
 
 ### Decisions
 ADRs: rate-limits-in-the-database (new), 0007 (amended)
+- Two phases: saving filters is useful without sharing and can be merged first.
 - Small choices that need no ADR, each with its reason.
 
 ### Risks and out of scope
@@ -76,7 +77,7 @@ What could break, what needs care in review, and what this does not do.
 - IDs are never reused or renumbered after approval.
 
 **Phases**
-- At most 12.
+- One, unless there is a reason to split; then the reason is a line under Decisions. At most 12.
 - `Depends on:` names phases only (`none`, `Phase 1`, `Phase 1, Phase 2`), because every number on that line is read as
   a phase. Put a reason on the next line.
 - `Covers:` lists criteria. Every criterion is covered by exactly one phase.

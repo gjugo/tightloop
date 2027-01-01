@@ -65,9 +65,11 @@ Choose the size first, because it decides how much to write:
 |---|---|---|
 | `S` | a fix, a small addition | half a page, one phase, no diagrams, only sections with content |
 | `M` | an ordinary feature | one phase, a diagram only if words explain it badly |
-| `L` | several slices that can merge one after another | several phases, one PR per touched repo in each |
+| `L` | a big feature, or several slices | one phase, or several if there is a reason to split |
 
-- **Phases:** split only when each phase leaves the product working and is worth reviewing alone. Never split by repo.
+- **Phases:** the default is one, so one pull request per repo, reviewed commit by commit. Propose several only when the
+  diff would be too big to review at once, or when a part is worth merging on its own. Each then leaves the product
+  working, and they become stacked pull requests. Give the reason under Decisions. Never split by repo.
 - **Tasks:** one task is one commit. Tasks that can run in parallel must not touch the same files or migrations. Mark
   a task `sonnet` only when it is mechanical, such as translations, copy or renames.
 - **Acceptance criteria:** what a user or caller can observe, not how it is built. Each has an ID, can fail, and says
@@ -93,7 +95,8 @@ Read the plan once as the builder who knows nothing else, and fix what is missin
 is covered by a phase, and that every phase has a `Depends on:` line.
 
 Then show the user the path of the plan and a short summary: the approach, the phases, the acceptance criteria, the
-decisions you made for them, and the mockups to open. Take changes until they approve.
+decisions you made for them, and the mockups to open. With several phases, say why and that one is possible too. Take
+changes until they approve.
 
 Approval must be explicit. An answer to a question, or a change request, is not approval. When the user approves:
 

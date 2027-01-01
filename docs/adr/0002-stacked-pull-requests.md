@@ -1,7 +1,7 @@
 # 0002: Big features become stacked pull requests
 
 - Date: 2026-12-31
-- Status: accepted
+- Status: accepted, amended by 0007
 
 ## Context
 

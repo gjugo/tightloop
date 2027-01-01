@@ -2,6 +2,11 @@
 
 One dated entry of 2–3 lines per pull request, newest first.
 
+## 2027-01-01: One pull request per repo by default
+
+`/tightloop:spec` now plans one phase, so a feature is one pull request in each repo it touches. It proposes stacked
+phases only for a diff too big to review at once or a part worth merging alone, and says why (ADR 0007, amends 0002).
+
 ## 2026-12-31: Also for Codex, OpenCode and orchestrators
 
 All four skills install in Codex and OpenCode, without the guard hook. `--managed` lets a program run the loop itself and

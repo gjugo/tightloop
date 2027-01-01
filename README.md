@@ -13,7 +13,7 @@ there are tested pull requests.
 |---|---|
 | `spec` | Researches, asks what matters, and writes a plan with acceptance criteria, phases, mockups and ADR drafts |
 | `worktree` | Makes an isolated folder per feature: worktrees of every repo it touches, its own ports and databases |
-| `build` | Tasks, review, test gates, QA rounds, documents, and one pull request per phase and repo, stacked |
+| `build` | Tasks, review, test gates, QA rounds, documents, and one pull request per repo |
 | `qa` | Tests the acceptance criteria in a fresh context, without knowing how it was built |
 
 You are asked only what the agent can't solve. It never merges and never deploys.
@@ -54,6 +54,9 @@ After you merged a pull request or asked for changes, run the same command again
 new base and goes on. When everything is merged: `/tightloop:worktree remove 2026-12-31-saved-filters`.
 
 For a big or unclear feature, start the planning session with your strongest model.
+
+**Very big features:** `spec` may propose several phases and says why. Each phase is then its own pull request per repo,
+stacked on the one before. You decide when you approve the plan.
 
 **Several repos:** put a `tightloop.json` next to the plans; the first `spec` that needs one writes it
 ([format](docs/contract.md#tightloopjson)). **Ports and databases:** each repo gets a `scripts/worktree-env.sh`, written
