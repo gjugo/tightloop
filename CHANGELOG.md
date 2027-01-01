@@ -2,6 +2,11 @@
 
 One dated entry of 2–3 lines per pull request, newest first.
 
+## 2027-01-01: Tests run on every pull request
+
+GitHub Actions runs the test suite on Linux with the oldest supported Node, and on macOS with its Bash 3.2. Nothing
+changes for users.
+
 ## 2027-01-01: One skill to start from
 
 `/tightloop` takes a request in your own words, looks up where the feature stands and runs the right skill. Every
