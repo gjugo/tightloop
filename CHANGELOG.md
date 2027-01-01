@@ -7,6 +7,12 @@ One dated entry of 2–3 lines per pull request, newest first.
 After a compaction, `build` reads the skill, the plan and the git state again, and it writes small decisions into the plan
 with each task. It checks types, lint and the changed tests before each task's commit, and ends with how to start the app.
 
+## 2027-01-01: Worktree setup works next to a secret guard
+
+`worktree.sh env` prints the names and hosts in a repo's local config files and no other values, so an agent needn't open
+them, which a hook that protects `.env` blocks. `create` now also copies ignored `*.properties`, `application*.yml` and
+`appsettings*.json` files.
+
 ## 2027-01-01: Tests run on every pull request
 
 GitHub Actions runs the test suite on Linux with the oldest supported Node, and on macOS with its Bash 3.2. Nothing
