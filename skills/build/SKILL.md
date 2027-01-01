@@ -113,7 +113,8 @@ The text says what changed and why, and has:
 
 Then go on with the next phase. Don't wait for a merge.
 
-At the end, tell the user in a few lines: the pull requests in merge order, the QA result, deviations, and warnings.
+At the end, tell the user in a few lines: the pull requests in merge order, the QA result, deviations, and warnings. Add
+how to try the feature: the folder, start command and address of each app, from the feature folder's `AGENTS.md`.
 
 ## After the pull requests
 
