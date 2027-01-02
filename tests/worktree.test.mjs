@@ -108,6 +108,137 @@ test('a squash-merged branch whose remote is gone counts as pushed', (t) => {
   assert.deepEqual(clean(w), [['refs/heads/main', 1, ''], ['refs/heads/main', 1, '']]);
 });
 
+/** A feature ready to remove, both checkouts on feat/old, and an origin that has moved on and lost that branch. */
+function finished(t) {
+  const w = shop(t);
+  for (const r of [w.api, w.ui]) {
+    w.git(r, 'switch', '-qc', 'feat/old');
+    w.git(r, 'commit', '-q', '--allow-empty', '-m', 'old');
+    w.git(r, 'push', '-q', 'origin', 'feat/old');
+  }
+  const merged = (repo, at) => ({ repo, number: 1, headRefName: 'feat/old', state: 'MERGED', headRefOid: w.git(at, 'rev-parse', 'feat/old') });
+  w.setPrs([merged('api', w.api), merged('ui', w.ui)]);
+  w.add();
+  const made = w.wt('create', ID);
+  assert.equal(made.code, 0, made.all);
+  w.git(path.join(made.out, 'api'), 'push', '-q', 'origin', 'HEAD');
+  for (const r of ['api', 'ui']) {
+    const other = path.join(w.dir, `${r}-other`);
+    w.git(w.dir, 'clone', '-q', `${r}.git`, other);
+    write(path.join(other, 'new.txt'), 'theirs\n');
+    w.git(other, 'add', '-A');
+    w.git(other, 'commit', '-qm', 'merged work');
+    w.git(other, 'push', '-q', 'origin', 'main', ':feat/old');
+  }
+  const on = (r) => w.git(r, 'branch', '--show-current');
+  const gone = (r) => !w.git(r, 'branch', '-r').includes('feat/old');
+  const current = (r) => w.git(r, 'rev-parse', 'main') === w.git(r, 'rev-parse', 'origin/main') && has(r, 'new.txt');
+  return { ...w, on, gone, current };
+}
+
+test('remove brings merged checkouts to the current base and prunes stale references', (t) => {
+  const w = finished(t);
+  write(path.join(w.api, 'note.txt'), 'untracked');
+  w.git(w.ui, 'switch', '-q', 'main');
+  const r = w.wt('remove', ID);
+  assert.equal(r.code, 0, r.all);
+  for (const at of [w.api, w.ui]) {
+    assert.equal(w.on(at), 'main');
+    assert.ok(w.gone(at) && w.current(at), r.all);
+    assert.ok(w.git(at, 'branch').includes('feat/old'), 'the old branch is not ours to delete');
+  }
+  assert.match(r.err, /api: switched your checkout from feat\/old to main/);
+  assert.equal(read(w.api, 'note.txt'), 'untracked');
+});
+
+test('remove goes on when a post-checkout hook fails after the switch', (t) => {
+  const w = finished(t);
+  write(path.join(w.ui, '.git/hooks/post-checkout'), '#!/bin/sh\nexit 1\n');
+  fs.chmodSync(path.join(w.ui, '.git/hooks/post-checkout'), 0o755);
+  const r = w.wt('remove', ID);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.err, /ui: switched your checkout from feat\/old to main/);
+  assert.ok(w.on(w.ui) === 'main' && w.current(w.ui), r.all);
+});
+
+test('remove leaves a checkout with uncommitted changes or unmerged commits alone', (t) => {
+  const w = finished(t);
+  fs.appendFileSync(path.join(w.api, 'README.md'), 'mine\n');
+  w.git(w.ui, 'commit', '-q', '--allow-empty', '-m', 'after the merge');
+  const r = w.wt('remove', ID);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.err, /api: your checkout has uncommitted changes, left on feat\/old/);
+  assert.match(r.err, /ui: your checkout stays on feat\/old/);
+  for (const at of [w.api, w.ui]) assert.ok(w.on(at) === 'feat/old' && w.gone(at));
+  assert.match(read(w.api, 'README.md'), /mine/);
+});
+
+test('remove leaves a checkout whose pull request was merged into another branch', (t) => {
+  const w = finished(t);
+  w.setPrs(w.prs().map((p) => ({ ...p, baseRefName: 'feat/below' })));
+  const r = w.wt('remove', ID);
+  assert.equal(r.code, 0, r.all);
+  for (const at of [w.api, w.ui]) assert.equal(w.on(at), 'feat/old');
+});
+
+for (const diverged of [false, true]) {
+  test(`an untracked environment script that the feature merged ${diverged ? 'stays untracked on a diverged base' : 'does not block the update'}`, (t) => {
+    const w = shop(t);
+    const env = 'scripts/worktree-env.sh';
+    write(path.join(w.ui, env), ENV_SCRIPT);
+    w.add();
+    const made = w.wt('create', ID);
+    assert.equal(made.code, 0, made.all);
+    w.git(path.join(made.out, 'api'), 'push', '-q', 'origin', 'HEAD');
+    w.git(path.join(made.out, 'ui'), 'push', '-q', 'origin', 'HEAD:main');
+    if (diverged) w.git(w.ui, 'commit', '-q', '--allow-empty', '-m', 'local only');
+    const r = w.wt('remove', ID);
+    assert.equal(r.code, 0, r.all);
+    assert.match(r.err, diverged ? /ui: could not fast-forward main/ : /ui: main is up to date/);
+    assert.equal(w.git(w.ui, 'status', '--porcelain'), diverged ? '?? scripts/' : '');
+    assert.equal(read(w.ui, env), ENV_SCRIPT);
+  });
+}
+
+test('remove does not merge a diverged base or overwrite local files', (t) => {
+  const w = finished(t);
+  w.git(w.api, 'switch', '-q', 'main');
+  w.git(w.api, 'commit', '-q', '--allow-empty', '-m', 'local only');
+  const head = w.git(w.api, 'rev-parse', 'HEAD');
+  w.git(w.ui, 'switch', '-q', 'main');
+  fs.appendFileSync(path.join(w.ui, '.git/info/exclude'), 'new.txt\n');
+  write(path.join(w.ui, 'new.txt'), 'mine');
+  const r = w.wt('remove', ID);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.err, /api: could not fast-forward main/);
+  assert.match(r.err, /ui: could not fast-forward main/);
+  assert.equal(w.git(w.api, 'rev-parse', 'HEAD'), head);
+  assert.equal(read(w.ui, 'new.txt'), 'mine');
+});
+
+test('remove refuses when a pushed branch was deleted on origin without a merge', (t) => {
+  const w = shop(t);
+  w.add();
+  const at = path.join(w.wt('create', ID).out, 'api');
+  w.git(at, 'push', '-q', 'origin', 'HEAD');
+  w.git(path.join(w.dir, 'api.git'), 'update-ref', '-d', 'refs/heads/feat/saved-filters-1');
+  const r = w.wt('remove', ID);
+  assert.equal(r.code, 1, r.all);
+  assert.match(r.err, /api: feat\/saved-filters-1 has commits that were never pushed/);
+  assert.ok(has(at, 'README.md'));
+});
+
+test('remove succeeds when origin cannot be reached', (t) => {
+  const w = finished(t);
+  for (const r of ['api', 'ui']) fs.renameSync(path.join(w.dir, `${r}.git`), path.join(w.dir, `${r}.away`));
+  const r = w.wt('remove', ID);
+  assert.equal(r.code, 0, r.all);
+  assert.match(r.out, /removed/);
+  assert.match(r.err, /api: could not fetch/);
+  assert.match(r.err, /ui: could not fetch/);
+  assert.equal(w.on(w.api), 'feat/old');
+});
+
 test('when the environment script fails, create goes on where it stopped', (t) => {
   const w = shop(t);
   w.add();

@@ -59,6 +59,7 @@ cd ../shop-features/saved-filters && claude --permission-mode auto "/tightloop:b
 
 After you merged a pull request or asked for changes, run the same command again. It moves the remaining branches onto the
 new base and goes on. When everything is merged: `/tightloop:worktree remove 2026-12-31-saved-filters`.
+It also brings your checkout to the current `main`, unless you have other work there.
 
 For a big or unclear feature, start the planning session with your strongest model.
 

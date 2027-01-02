@@ -17,7 +17,7 @@ const mine = all.filter((p) => p.repo === repo);
 
 if (args[0] === 'pr' && args[1] === 'list') {
   const state = (flag('--state') ?? 'open').toUpperCase();
-  const found = mine.filter((p) => p.headRefName === flag('--head') && (state === 'ALL' || p.state === state));
+  const found = mine.filter((p) => p.headRefName === flag('--head') && (state === 'ALL' || p.state === state) && (!flag('--base') || (p.baseRefName ?? 'main') === flag('--base')));
   const jq = flag('--jq');
   const text = JSON.stringify(found);
   process.stdout.write(jq ? execFileSync('jq', ['-r', jq], { input: text, encoding: 'utf8' }) : text);
